@@ -96,7 +96,7 @@ func (a *App) viewOverview(c *ui.Context) {
 		})
 	})
 
-	ui.Scroll(c.Key("ov-scroll")).FillWidth().Grow(1).Children(func() {
+	ui.Scroll(c.Key("ov-scroll")).TrackScroll(&a.OverviewScroll).FillWidth().Grow(1).Children(func() {
 		ui.Column(c).FillWidth().Gap(16).Padding(2, 14, 24, 4).Children(func() {
 			// 1. 4 Stat Cards (Listening & Reading accuracy split)
 			purpleFg := ui.Hex("#7c3aed")

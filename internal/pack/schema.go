@@ -113,6 +113,7 @@ type QuestionGroup struct {
 	Layout       string         `json:"layout,omitempty"` // "notes" | "table" | "matrix" | "drag-match" | ""
 	AllowReuse   bool           `json:"allowReuse,omitempty"`
 	ImageURL     string         `json:"imageUrl,omitempty"`
+	ImageURLs    []string       `json:"imageUrls,omitempty"`
 	ImageCaption string         `json:"imageCaption,omitempty"`
 	ReferenceBox *ReferenceBox  `json:"referenceBox,omitempty"`
 	NotesBlocks  []NotesBlock   `json:"notesBlocks,omitempty"`
@@ -172,10 +173,13 @@ type WritingTask1 struct {
 }
 
 type WritingVisual struct {
-	Kind     string `json:"kind"` // "image" | "bar" | "line" | "pie" | "table" | "process"
-	Title    string `json:"title,omitempty"`
-	ImageURL string `json:"imageUrl,omitempty"`
-	Caption  string `json:"caption,omitempty"`
+	Kind      string     `json:"kind"` // "image" | "bar" | "line" | "pie" | "table" | "process"
+	Title     string     `json:"title,omitempty"`
+	ImageURL  string     `json:"imageUrl,omitempty"`
+	ImageURLs []string   `json:"imageUrls,omitempty"`
+	Caption   string     `json:"caption,omitempty"`
+	Headers   []string   `json:"headers,omitempty"`
+	Rows      [][]string `json:"rows,omitempty"`
 }
 
 type WritingTask2 struct {

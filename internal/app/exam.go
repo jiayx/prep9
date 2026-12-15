@@ -357,6 +357,46 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 	).FillWidth().Grow(1).MinHeight(0)
 }
 
+func collectImageURLs(single string, multi []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(u string) {
+		u = strings.TrimSpace(u)
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	for _, u := range multi {
+		add(u)
+	}
+	add(single)
+	return out
+}
+
+// viewPackImage renders a pack diagram/chart/map at its natural aspect ratio across the
+// target column width (never crushing tall or dual-map images to an arbitrary tiny height).
+func (a *App) viewPackImage(c *ui.Context, pal ExamPalette, imgURL string, colW float32) {
+	img := a.loadPackImage(a.ActiveTest.ID, imgURL)
+	ui.Column(c).FillWidth().Padding(8).Background(ui.Hex("#ffffff")).Border(1, pal.Border).Radius(4).Children(func() {
+		if img == nil {
+			ui.Text(c, "Diagram: "+imgURL).FontSize(12).TextColor(pal.TextMuted)
+			return
+		}
+		iw, ih := ui.ImageSize(img)
+		h := float32(420)
+		if iw > 0 && ih > 0 && colW > 0 {
+			h = colW * (ih / iw)
+			if h < 180 {
+				h = 180
+			} else if h > 960 {
+				h = 960
+			}
+		}
+		ui.Image(c, img).FillWidth().Height(h).Fit(ui.Contain)
+	})
+}
+
 func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
 	isTask1 := a.ActivePart != 2
 	minWords := a.ActiveTest.Writing.Task1.MinWords
@@ -383,10 +423,60 @@ func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 						t1 := a.ActiveTest.Writing.Task1
 						ui.Text(c, t1.Title).FontSize(fs + 3).Bold().TextColor(pal.Text).FillWidth()
 						ui.Text(c, t1.Instruction).FontSize(fs).LineHeight(1.55).TextColor(pal.Text).FillWidth()
-						if t1.Visual.ImageURL != "" {
-							if img := a.loadPackImage(a.ActiveTest.ID, t1.Visual.ImageURL); img != nil {
-								ui.Image(c, img).FillWidth().MaxHeight(460).Fit(ui.Contain)
+						winW, _ := c.Size()
+						leftW := winW*(a.SplitPct/100) - 72
+						if leftW < 320 {
+							leftW = 480
+						}
+						w1Imgs := collectImageURLs(t1.Visual.ImageURL, t1.Visual.ImageURLs)
+						if len(w1Imgs) > 0 {
+							for _, imgURL := range w1Imgs {
+								a.viewPackImage(c, pal, imgURL, leftW)
 							}
+						} else if len(t1.Visual.Headers) > 0 || len(t1.Visual.Rows) > 0 {
+							ui.Column(c).FillWidth().Border(1, pal.BorderStrong).Radius(4).Background(pal.Surface).Children(func() {
+								if t1.Visual.Title != "" {
+									ui.Box(c).FillWidth().Padding(8, 12).Background(pal.PartBannerBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
+										ui.Text(c, t1.Visual.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+									})
+								}
+								if len(t1.Visual.Headers) > 0 {
+									ui.Row(c).FillWidth().Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.BorderStrong).AlignItems(ui.Stretch).Children(func() {
+										for hi, h := range t1.Visual.Headers {
+											cell := ui.Box(c).Grow(1).MinWidth(0).Padding(8, 10)
+											if hi > 0 {
+												cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+											}
+											cell.Children(func() {
+												ui.Text(c, h).FontSize(fs - 2).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
+											})
+										}
+									})
+								}
+								for ri, row := range t1.Visual.Rows {
+									rowBg := pal.Surface
+									if ri%2 == 1 {
+										rowBg = pal.SurfaceAlt
+									}
+									ui.Row(c).FillWidth().Background(rowBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
+										for ci, val := range row {
+											cell := ui.Box(c).Grow(1).MinWidth(0).Padding(7, 10)
+											if ci > 0 {
+												cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+											}
+											cell.Children(func() {
+												txt := ui.Text(c, val).FontSize(fs - 1.5).LineHeight(1.35).TextColor(pal.Text).FillWidth()
+												if ci == 0 {
+													txt.Bold()
+												}
+											})
+										}
+									})
+								}
+							})
+						}
+						if t1.Visual.Caption != "" {
+							ui.Text(c, t1.Visual.Caption).FontSize(fs - 2).TextColor(pal.TextMuted).FillWidth()
 						}
 					} else {
 						t2 := a.ActiveTest.Writing.Task2
@@ -538,22 +628,29 @@ func (a *App) viewQuestionGroup(
 		}
 
 		// Side-by-side Map / Diagram + Questions for Listening maps
-		if g.ImageURL != "" && a.ActiveSection == "listening" {
-			img := a.loadPackImage(a.ActiveTest.ID, g.ImageURL)
+		grpImgs := collectImageURLs(g.ImageURL, g.ImageURLs)
+		winW, _ := c.Size()
+		if len(grpImgs) > 0 && a.ActiveSection == "listening" {
+			mapColW := (winW - 120) * 0.48
+			if mapColW < 300 {
+				mapColW = 440
+			}
 			ui.Row(c).Gap(20).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(280).Padding(8).Background(ui.Hex("#ffffff")).Border(1, pal.Border).Radius(4).Children(func() {
-					if img != nil {
-						ui.Image(c, img).FillWidth().MaxHeight(460).Fit(ui.Contain)
-					} else {
-						ui.Text(c, "Diagram: "+g.ImageURL).FontSize(12).TextColor(pal.TextMuted)
+				ui.Column(c).Grow(1).MinWidth(280).Gap(10).Children(func() {
+					for _, imgURL := range grpImgs {
+						a.viewPackImage(c, pal, imgURL, mapColW)
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(280).Gap(10).Children(renderQuestions)
 			})
 		} else {
-			if g.ImageURL != "" {
-				if img := a.loadPackImage(a.ActiveTest.ID, g.ImageURL); img != nil {
-					ui.Image(c, img).FillWidth().MaxHeight(360).Fit(ui.Contain)
+			if len(grpImgs) > 0 {
+				colW := winW*(1-a.SplitPct/100) - 80
+				if colW < 300 {
+					colW = 460
+				}
+				for _, imgURL := range grpImgs {
+					a.viewPackImage(c, pal, imgURL, colW)
 				}
 			}
 			renderQuestions()

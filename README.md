@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/icon.png" alt="Prep9" width="96" height="96" />
+  <img src="docs/icon-192.png" alt="Prep9" width="96" height="96" />
 </p>
 
 <h1 align="center">Prep9</h1>

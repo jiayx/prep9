@@ -121,6 +121,9 @@ type App struct {
 	ReadingLeftScroll       ui.ScrollState
 	ReadingRightScroll      ui.ScrollState
 	ListeningScroll         ui.ScrollState
+	LibraryScroll           ui.ScrollState
+	OverviewScroll          ui.ScrollState
+	VocabScroll             ui.ScrollState
 
 	// Timer tick tracking
 	lastTick time.Time

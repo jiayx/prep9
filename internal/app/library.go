@@ -226,7 +226,7 @@ func (a *App) viewLibrary(c *ui.Context) {
 		filtered = append(filtered, p)
 	}
 
-	ui.Scroll(c.Key("lib-scroll")).FillWidth().Grow(1).Children(func() {
+	ui.Scroll(c.Key("lib-scroll")).TrackScroll(&a.LibraryScroll).FillWidth().Grow(1).Children(func() {
 		gap := float32(14)
 		if a.LibraryCompact {
 			gap = 6

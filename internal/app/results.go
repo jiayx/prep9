@@ -1692,10 +1692,29 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 	if canLocate {
 		card.Cursor(ui.CursorPointer)
 	}
+	// Merge explanation's `定位` text into the header locate button to avoid showing two separate blue locate pills
+	expSections := parseExplanationSections(d.Explanation)
+	headerLocateLabel := locateLabel
+	hideInlineLocate := false
+	if canLocate {
+		for _, sec := range expSections {
+			if sec.Kind == "locate" && strings.TrimSpace(sec.Content) != "" {
+				locTxt := strings.TrimSpace(sec.Content)
+				if len([]rune(locTxt)) <= 24 {
+					headerLocateLabel = locTxt + " ↗"
+					hideInlineLocate = true
+				}
+				break
+			}
+		}
+	}
+
 	card.Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Textf(c, "Question %d", d.Number).FontSize(13.5).Bold().TextColor(t.Text)
+			ui.Row(c).AlignItems(ui.Center).Gap(7).Grow(1).MinWidth(0).Wrap().Children(func() {
+				ui.Box(c).Padding(2, 7).Radius(6).Background(wp.ChipBg).Shrink(0).Children(func() {
+					ui.Textf(c, "Q%d", d.Number).FontSize(11.5).Bold().TextColor(t.Text)
+				})
 				if canLocate {
 					locBg := wp.BlueBg
 					locFg := wp.BlueFg
@@ -1706,19 +1725,19 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 					locBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ac-loc-%d", d.Number))).Padding(2, 8).Radius(999).
 						Background(locBg).Cursor(ui.CursorPointer)
 					locBtn.Children(func() {
-						ui.Text(c, locateLabel).FontSize(10.5).Bold().TextColor(locFg)
+						ui.Text(c, headerLocateLabel).FontSize(10.5).Bold().TextColor(locFg)
 					})
 					if locBtn.Clicked() {
 						onLocate()
 					}
 				}
 			})
-			ui.Box(c).Padding(2, 8).Radius(999).Background(pillBg).Children(func() {
+			ui.Box(c).Padding(2, 8).Radius(999).Background(pillBg).Shrink(0).Children(func() {
 				ui.Text(c, badge).FontSize(11).Bold().TextColor(pillFg)
 			})
 		})
 		if d.Prompt != "" {
-			ui.Text(c, d.Prompt).FontSize(12.5).TextColor(wp.SecondaryText).LineHeight(1.45).FillWidth()
+			ui.Text(c, d.Prompt).FontSize(14).Bold().TextColor(t.Text).LineHeight(1.5).Padding(2, 0, 2, 0).FillWidth()
 		}
 
 		// Structured Answer Comparison Box
@@ -1751,8 +1770,8 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 			})
 		})
 
-		if d.Explanation != "" {
-			viewFormattedExplanation(c, d.Number, d.Explanation)
+		if len(expSections) > 0 {
+			viewFormattedExplanationSections(c, d.Number, expSections, hideInlineLocate)
 		}
 	})
 	if canLocate && card.Clicked() {
@@ -1858,10 +1877,9 @@ func parseExplanationSections(raw string) []explanationSection {
 	return sections
 }
 
-func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
+func viewFormattedExplanationSections(c *ui.Context, qNum int, sections []explanationSection, skipLocate bool) {
 	t := c.Theme()
 	wp := workspacePalette(c)
-	sections := parseExplanationSections(raw)
 	if len(sections) == 1 && sections[0].Kind == "plain" {
 		ui.Column(c.Key(fmt.Sprintf("exp-%d", qNum))).FillWidth().Padding(8, 10).Radius(6).
 			Background(wp.AmberBg).Border(1, wp.AmberBdr).Gap(3).Children(func() {
@@ -1875,6 +1893,9 @@ func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
 		for idx, sec := range sections {
 			switch sec.Kind {
 			case "locate":
+				if skipLocate {
+					continue
+				}
 				ui.Row(c.Key(fmt.Sprintf("exp-loc-%d-%d", qNum, idx))).FillWidth().Children(func() {
 					ui.Row(c).Padding(3, 8).Radius(6).Background(wp.BlueBg).Border(1, wp.BlueBdr).Gap(5).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, sec.Label).FontSize(11).Bold().TextColor(wp.BlueFg).Shrink(0)

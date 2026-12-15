@@ -120,7 +120,7 @@ func (a *App) viewVocab(c *ui.Context) {
 	q := strings.ToLower(strings.TrimSpace(a.VocabSearch))
 	var deleteID string
 
-	ui.Scroll(c.Key("voc-scroll")).FillWidth().Grow(1).Children(func() {
+	ui.Scroll(c.Key("voc-scroll")).TrackScroll(&a.VocabScroll).FillWidth().Grow(1).Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Padding(2, 14, 24, 4).Children(func() {
 			shown := 0
 			for i := range a.State.Vocab {
