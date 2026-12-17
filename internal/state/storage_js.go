@@ -27,6 +27,22 @@ func DefaultPath() (string, error) {
 	return "browser://localStorage/" + webStateStorageKey, nil
 }
 
+func defaultWebCatalogURL() string {
+	loc := js.Global().Get("location")
+	if loc.IsUndefined() || loc.IsNull() {
+		return ""
+	}
+	href := loc.Get("href").String()
+	if href == "" {
+		return ""
+	}
+	u := js.Global().Get("URL").New("packs/catalog.json", href)
+	if u.IsUndefined() || u.IsNull() {
+		return ""
+	}
+	return u.Get("href").String()
+}
+
 func Load(path string) (*AppState, error) {
 	if path == "" {
 		path, _ = DefaultPath()
@@ -35,14 +51,23 @@ func Load(path string) (*AppState, error) {
 
 	ls := js.Global().Get("localStorage")
 	if ls.IsUndefined() || ls.IsNull() {
+		if u := defaultWebCatalogURL(); u != "" {
+			s.CatalogURLs = []string{u}
+		}
 		return s, nil
 	}
 	val := ls.Call("getItem", webStateStorageKey)
 	if val.IsNull() || val.IsUndefined() {
+		if u := defaultWebCatalogURL(); u != "" {
+			s.CatalogURLs = []string{u}
+		}
 		return s, nil
 	}
 	raw := val.String()
 	if raw == "" {
+		if u := defaultWebCatalogURL(); u != "" {
+			s.CatalogURLs = []string{u}
+		}
 		return s, nil
 	}
 	if err := json.Unmarshal([]byte(raw), s); err != nil {

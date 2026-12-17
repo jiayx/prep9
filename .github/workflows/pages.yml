@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+  workflow_run:
+    workflows:
+      - "Build & Publish IELTS Reading Packs"
+    types:
+      - completed
   workflow_dispatch:
 
 permissions:
@@ -18,6 +23,7 @@ concurrency:
 jobs:
   build:
     name: Build Web Offline PWA
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +34,17 @@ jobs:
 
       - name: Build Offline PWA (WASM)
         run: bash scripts/build_web_pwa.sh
+
+      - name: Sync public reading packs for same-origin Pack Store
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p build/web/packs
+          gh release download packs-ielts-practice \
+            --repo "${{ github.repository }}" \
+            -D build/web/packs \
+            --clobber
+          ls build/web/packs | wc -l
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
