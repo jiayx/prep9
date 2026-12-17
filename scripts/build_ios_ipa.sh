@@ -40,7 +40,7 @@ if [ ! -d "$HOST_SRC/Sources/MyGoHost" ]; then
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/prep9-ios-build.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'chmod -R u+w "$WORK" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 echo "==> Building ${NAME} ${VERSION} (${IDENTIFIER}) for iPadOS/iOS (${TARGET})"
 
