@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Prep9 as an offline-capable WebAssembly PWA (index.html + wasm + sw.js + manifest.webmanifest).
-# Usage: scripts/build_web_pwa.sh [output.zip]
+# Build Prep9 as an offline-capable WebAssembly PWA for GitHub Pages / static HTTPS hosting.
+# Usage: scripts/build_web_pwa.sh
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -10,7 +10,6 @@ cd "$ROOT_DIR"
 NAME="$(jq -r '.name' mygo.json)"
 SLUG="$(jq -r '.slug' mygo.json)"
 VERSION="$(jq -r '.version' mygo.json)"
-OUT_ZIP="${1:-}"
 
 echo "==> Building ${NAME} ${VERSION} for Web (WASM + Offline PWA)..."
 go tool mygo build -platform web
@@ -126,14 +125,8 @@ with open(path, "w", encoding="utf-8") as f:
     f.write(html)
 PYEOF
 
+# Prevent GitHub Pages Jekyll from ignoring any files.
+touch "$WEB_DIR/.nojekyll"
+
 echo "==> Offline PWA ready in $WEB_DIR:"
 ls -lh "$WEB_DIR"
-
-if [ -n "$OUT_ZIP" ]; then
-  mkdir -p "$(dirname "$OUT_ZIP")"
-  OUT_ZIP="$(cd "$(dirname "$OUT_ZIP")" && pwd)/$(basename "$OUT_ZIP")"
-  rm -f "$OUT_ZIP"
-  (cd "$WEB_DIR" && zip -r -9 "$OUT_ZIP" .)
-  echo "==> Packaged Web PWA archive: $OUT_ZIP"
-  ls -lh "$OUT_ZIP"
-fi
