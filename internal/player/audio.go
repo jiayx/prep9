@@ -1,7 +1,11 @@
+//go:build !js
+
 package player
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -55,6 +59,35 @@ func (a *AudioPlayer) Load(filePath string) error {
 	p.SetPreservesPitch(true).SetVolume(a.volume).SetSpeed(a.speed)
 	a.p = p
 	a.path = filePath
+	a.duration = p.Duration()
+	a.lastErr = ""
+	return nil
+}
+
+type nopCloserReadSeeker struct {
+	*bytes.Reader
+}
+
+func (nopCloserReadSeeker) Close() error { return nil }
+
+func (a *AudioPlayer) LoadBytes(key string, data []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.path == key && a.p != nil {
+		return nil
+	}
+	a.closeLocked()
+
+	var rc io.ReadSeekCloser = nopCloserReadSeeker{bytes.NewReader(data)}
+	p, err := audio.OpenStream(rc)
+	if err != nil {
+		a.lastErr = fmt.Sprintf("decode audio failed: %v", err)
+		return err
+	}
+	p.SetPreservesPitch(true).SetVolume(a.volume).SetSpeed(a.speed)
+	a.p = p
+	a.path = key
 	a.duration = p.Duration()
 	a.lastErr = ""
 	return nil

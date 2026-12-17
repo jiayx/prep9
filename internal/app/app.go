@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -207,25 +205,6 @@ func (a *App) ImportLocalZip(zipPath string) {
 	}
 	a.RefreshInstalled()
 	a.ShowToast(fmt.Sprintf("Installed %s", p.Manifest.Title), false)
-}
-
-func (a *App) OpenImportDialog() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title: "Import IELTS Pack (.zip / .ielts)",
-			Filters: []mygo.FileFilter{
-				{Name: "IELTS Pack", Extensions: []string{"zip", "ielts"}},
-			},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		if a.Window != nil {
-			a.Window.Update(func() {
-				a.ImportLocalZip(paths[0])
-			})
-		}
-	}()
 }
 
 func (a *App) AddCatalogURL(rawURL string) {
@@ -456,6 +435,16 @@ func (a *App) loadPartAudio(partNum int) {
 		}
 	}
 	abs := a.Packs.ResolveAsset(a.ActiveTest.ID, rel)
+	if runtime.GOOS == "js" {
+		raw, err := a.Packs.ReadAssetBytes(a.ActiveTest.ID, rel)
+		if err != nil {
+			return
+		}
+		if err := a.Audio.LoadBytes(abs, raw); err == nil {
+			a.PlayingPart = partNum
+		}
+		return
+	}
 	if err := a.Audio.Load(abs); err == nil {
 		a.PlayingPart = partNum
 	}
@@ -469,7 +458,7 @@ func (a *App) loadPackImage(packID, relPath string) ui.ImageSource {
 	if src, ok := a.imgCache[abs]; ok {
 		return src
 	}
-	raw, err := os.ReadFile(abs)
+	raw, err := a.Packs.ReadAssetBytes(packID, relPath)
 	if err != nil {
 		return nil
 	}
@@ -641,70 +630,6 @@ func (a *App) AddVocabWord(word, contextText string) {
 	a.ShowToast(fmt.Sprintf("Saved “%s” to Vocabulary", word), false)
 }
 
-func (a *App) OpenDataDir() {
-	dir := a.State.DataDir()
-	if dir == "" {
-		return
-	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", dir)
-	case "windows":
-		cmd = exec.Command("explorer", dir)
-	default:
-		cmd = exec.Command("xdg-open", dir)
-	}
-	_ = cmd.Start()
-}
-
-func (a *App) ExportBackupDialog() {
-	go func() {
-		name := fmt.Sprintf("prep9-backup-%s.json", time.Now().Format("2006-01-02"))
-		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Title:       "Export Prep9 Backup",
-			DefaultPath: name,
-			Filters:     []mygo.FileFilter{{Name: "JSON Backup", Extensions: []string{"json"}}},
-		})
-		if err != nil || dest == "" {
-			return
-		}
-		err = a.State.ExportTo(dest)
-		if a.Window != nil {
-			a.Window.Update(func() {
-				if err != nil {
-					a.ShowToast(fmt.Sprintf("Export failed: %v", err), true)
-				} else {
-					a.ShowToast("Backup exported successfully", false)
-				}
-			})
-		}
-	}()
-}
-
-func (a *App) ImportBackupDialog() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title:   "Import Prep9 Backup (.json)",
-			Filters: []mygo.FileFilter{{Name: "JSON Backup", Extensions: []string{"json"}}},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		err = a.State.ImportFrom(paths[0])
-		if a.Window != nil {
-			a.Window.Update(func() {
-				if err != nil {
-					a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
-				} else {
-					a.RefreshCatalogs()
-					a.ShowToast("Backup restored successfully", false)
-				}
-			})
-		}
-	}()
-}
-
 func (a *App) ExportReviewMarkdown(title, section string, score scoring.SectionScore) {
 	var b strings.Builder
 	secTitle := section
@@ -747,25 +672,7 @@ func (a *App) ExportReviewMarkdown(title, section string, score scoring.SectionS
 		b.WriteString("\n---\n\n")
 	}
 	md := b.String()
-	go func() {
-		safeName := strings.ReplaceAll(strings.ToLower(section), " ", "-")
-		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Title:       "Export Review Report (Markdown)",
-			DefaultPath: fmt.Sprintf("prep9-%s-review-%s.md", safeName, time.Now().Format("2006-01-02")),
-			Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
-		})
-		if err != nil || dest == "" {
-			return
-		}
-		err = os.WriteFile(dest, []byte(md), 0o644)
-		if a.Window != nil {
-			a.Window.Update(func() {
-				if err != nil {
-					a.ShowToast(fmt.Sprintf("Export failed: %v", err), true)
-				} else {
-					a.ShowToast("Markdown review exported", false)
-				}
-			})
-		}
-	}()
+	safeName := strings.ReplaceAll(strings.ToLower(section), " ", "-")
+	defaultName := fmt.Sprintf("prep9-%s-review-%s.md", safeName, time.Now().Format("2006-01-02"))
+	a.saveMarkdownFile(defaultName, md)
 }

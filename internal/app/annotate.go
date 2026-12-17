@@ -356,9 +356,17 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 		weight = 700
 	}
 
-	hasLiveSel := a.AnnUI.LiveSelContainer == containerID && a.AnnUI.LiveSelEnd > a.AnnUI.LiveSelStart
-	liveS := max(0, min(a.AnnUI.LiveSelStart, nRunes))
-	liveE := max(liveS, min(a.AnnUI.LiveSelEnd, nRunes))
+	hasLiveSel := false
+	liveS, liveE := 0, 0
+	if a.AnnUI.Pending != nil && a.AnnUI.Pending.ContainerID == containerID && a.AnnUI.Pending.End > a.AnnUI.Pending.Start {
+		hasLiveSel = true
+		liveS = max(0, min(a.AnnUI.Pending.Start, nRunes))
+		liveE = max(liveS, min(a.AnnUI.Pending.End, nRunes))
+	} else if a.AnnUI.LiveSelContainer == containerID && a.AnnUI.LiveSelEnd > a.AnnUI.LiveSelStart {
+		hasLiveSel = true
+		liveS = max(0, min(a.AnnUI.LiveSelStart, nRunes))
+		liveE = max(liveS, min(a.AnnUI.LiveSelEnd, nRunes))
+	}
 	if liveE <= liveS {
 		hasLiveSel = false
 	}
@@ -458,8 +466,20 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	if s > e {
 		s, e = e, s
 	}
+	_, pressing := el.PressedButton()
+	_, _, dragEnded := el.DragEnded()
+	dblClicked := el.DoubleClicked()
+	isInteracting := pressing || el.Pressed() || dragEnded || dblClicked
+
 	if e > s && e <= nRunes {
-		if a.AnnUI.LiveSelContainer != containerID || a.AnnUI.LiveSelStart != s || a.AnnUI.LiveSelEnd != e {
+		// If another container owns the active selection/popover and this container is NOT being interacted with,
+		// purge this stale selection so it never hijacks LiveSelContainer from the active paragraph.
+		otherOwns := (a.AnnUI.Pending != nil && a.AnnUI.Pending.ContainerID != containerID) ||
+			(a.AnnUI.LiveSelContainer != "" && a.AnnUI.LiveSelContainer != containerID)
+		if otherOwns && !isInteracting {
+			el.SetTextSelection(0, 0)
+			s, e = 0, 0
+		} else if a.AnnUI.LiveSelContainer != containerID || a.AnnUI.LiveSelStart != s || a.AnnUI.LiveSelEnd != e {
 			a.AnnUI.LiveSelContainer = containerID
 			a.AnnUI.LiveSelStart = s
 			a.AnnUI.LiveSelEnd = e
@@ -471,9 +491,6 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 		a.AnnUI.LiveSelEnd = 0
 		c.AnimationFrame()
 	}
-	_, pressing := el.PressedButton()
-	_, _, dragEnded := el.DragEnded()
-	dblClicked := el.DoubleClicked()
 
 	if e > s && e <= nRunes {
 		selText := strings.TrimSpace(string(runes[s:e]))

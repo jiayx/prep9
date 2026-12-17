@@ -3,9 +3,11 @@
 /ielts-native
 /dist/
 /build/
+/.mygo/
 *.app/
 *.dmg
 *.exe
+*.ipa
 
 # Local test packs & user data (never commit copyrighted exam content)
 /packs/

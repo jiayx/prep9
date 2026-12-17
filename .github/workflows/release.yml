@@ -1,4 +1,4 @@
-name: Release Desktop Binaries
+name: Release Binaries
 
 on:
   push:
@@ -30,6 +30,14 @@ jobs:
             os: ubuntu-latest
             platform: windows/amd64
             artifact: dist-windows
+          - name: iPadOS / iOS (arm64)
+            os: macos-latest
+            platform: ios/arm64
+            artifact: dist-ipados
+          - name: Web Offline PWA (WASM)
+            os: ubuntu-latest
+            platform: web
+            artifact: dist-web
     steps:
       - uses: actions/checkout@v4
 
@@ -56,7 +64,17 @@ jobs:
           sudo apt-get install -y nsis
 
       - name: Build ${{ matrix.name }}
-        run: go tool mygo build -platform "${{ matrix.platform }}"
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "ios/arm64" ]; then
+            mkdir -p release-files
+            bash scripts/build_ios_ipa.sh "release-files/prep9-${{ steps.ver.outputs.tag }}-ipados-unsigned.ipa"
+          elif [ "${{ matrix.platform }}" = "web" ]; then
+            mkdir -p release-files
+            bash scripts/build_web_pwa.sh "release-files/prep9-${{ steps.ver.outputs.tag }}-web-pwa.zip"
+          else
+            go tool mygo build -platform "${{ matrix.platform }}"
+          fi
 
       - name: Stage release files
         shell: bash
@@ -116,6 +134,8 @@ jobs:
           - **macOS (Apple Silicon + Intel Universal)**: `prep9-*-macos-universal.dmg` — 双击打开 `.dmg` 后，将里面的 `Prep9.app` 拖入「应用程序」文件夹即可
           - **Windows 免安装绿色版**: `prep9-*-windows-amd64-portable.exe` — 单文件零依赖，下载双击即用（数据存放在 `%APPDATA%\prep9`）
           - **Windows 安装包**: `prep9-*-windows-amd64-setup.exe` — 标准 NSIS 安装向导（自动创建开始菜单/快捷方式与卸载入口）
+          - **iPadOS / iOS (arm64 未签名 IPA)**: `prep9-*-ipados-unsigned.ipa` — 支持 iPadOS 17+（支持多窗口、横竖屏、触控板与后台听力播放，数据存放在「文件」App →「我的 iPad」→ `Prep9`）
+          - **离线网页版 (WebAssembly PWA)**: `prep9-*-web-pwa.zip` — 解压部署到任意静态服务器（或本地 `python3 -m http.server` / GitHub Pages / Cloudflare Pages），iPad Safari「添加到主屏幕」即可免签名全屏离线使用（题库与进度保存在浏览器 IndexedDB / localStorage，支持导入 `.zip` 题库）
 
           ### 首次运行提示（未签名构建）
           - **macOS**：若系统提示「已损坏」或「无法验证开发者」，请将 `Prep9.app` 拖入「应用程序」后在终端执行一次：
@@ -123,6 +143,7 @@ jobs:
             xattr -cr "/Applications/Prep9.app"
             ```
           - **Windows**：若 SmartScreen 弹出「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
+          - **iPadOS / iOS**：未签名 `.ipa` 可通过 **AltStore / SideStore / Sideloadly / TrollStore** 安装，或使用个人 Apple ID / Xcode 重签安装。
           EOF
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

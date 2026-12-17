@@ -560,13 +560,21 @@ func (a *App) viewQuestionGroup(
 				return
 			}
 
-			if g.Layout == "matrix" {
-				a.viewMatrixQuestionGroup(c, pal, fs, prefix, g, answers, att)
+			if g.Layout == "drag-match" && g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
+				a.viewDragMatchGroup(c, pal, fs, prefix, g, answers, att)
 				return
 			}
 
-			if g.Layout == "drag-match" && g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
-				a.viewDragMatchGroup(c, pal, fs, prefix, g, answers, att)
+			if isRadioMatrixGroup(g, a.ActiveSection) {
+				if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
+					ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
+						ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+						for ri, it := range g.ReferenceBox.Items {
+							a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
+						}
+					})
+				}
+				a.viewMatrixQuestionGroup(c, pal, fs, prefix, g, answers, att)
 				return
 			}
 
@@ -706,10 +714,10 @@ func (a *App) viewSingleQuestion(
 	isActive := a.ActiveQuestion == q.Number
 	userVal := answers[q.Number]
 
-	ui.Column(c.Key(fmt.Sprintf("%s-q-%d", prefix, q.Number))).Gap(6).Padding(4, 0, 8, 0).Children(func() {
+	ui.Column(c.Key(fmt.Sprintf("%s-q-%d", prefix, q.Number))).FillWidth().Gap(6).Padding(4, 0, 8, 0).Children(func() {
 		// Question number box (Inspera blue rectangular outline when active) + prompt
 		lineH := fs * 1.8
-		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
 			bdr := ui.RGBA(0, 0, 0, 0)
 			if isActive {
 				bdr = pal.ActiveBlue
@@ -830,17 +838,47 @@ func (a *App) viewSingleQuestion(
 			})
 
 		case "match":
-			ui.Row(c).Padding(0, 0, 0, 34).Wrap().Gap(4).Children(func() {
-				for _, opt := range q.Options {
-					selected := userVal == opt.Value
-					var btn ui.Element
-					if selected {
-						btn = ui.PrimaryButton(c.Key(fmt.Sprintf("mat-%d-%s", q.Number, opt.Value)), opt.Value).MinWidth(32)
-					} else {
-						btn = ui.Button(c.Key(fmt.Sprintf("mat-%d-%s", q.Number, opt.Value)), opt.Value).MinWidth(32)
+			opts := q.Options
+			// Generic fallback if a pack omitted q.Options on a match question:
+			// infer from current passage paragraph labels (A..G) so options are never invisible.
+			if len(opts) == 0 && a.ActiveSection == "reading" && a.ActiveTest != nil {
+				for _, psg := range a.ActiveTest.Reading.Passages {
+					if psg.PartNumber == a.ActivePart {
+						for _, p := range psg.Paragraphs {
+							if lbl := strings.TrimSpace(p.Label); lbl != "" {
+								opts = append(opts, pack.QuestionOption{Value: lbl, Label: lbl})
+							}
+						}
+						break
 					}
+				}
+			}
+			ui.Row(c).FillWidth().Padding(2, 0, 0, 34).Wrap().Gap(6).Children(func() {
+				for _, opt := range opts {
+					optVal := opt.Value
+					selected := userVal == optVal
+					bg := pal.SurfaceAlt
+					fg := pal.Text
+					bdr := pal.BorderStrong
+					if selected {
+						bg = pal.ActiveBlue
+						fg = ui.Hex("#ffffff")
+						bdr = pal.ActiveBlue
+						if a.State.Settings.Contrast == state.ContrastYellowOnBlack {
+							fg = ui.Hex("#0a0a00")
+						}
+					}
+					btn := ui.ButtonBase(c.Key(fmt.Sprintf("mat-%d-%s", q.Number, optVal))).
+						MinWidth(34).Height(32).Padding(0, 10).Radius(4).
+						Background(bg).Border(1, bdr).Center().Cursor(ui.CursorPointer)
+					if !selected && btn.Hovered() {
+						btn.Background(pal.SelectedRowBg)
+					}
+					btn.Children(func() {
+						ui.Text(c, optVal).FontSize(fs - 1).Bold().TextColor(fg)
+					})
 					if btn.Clicked() {
-						answers[q.Number] = opt.Value
+						answers[q.Number] = optVal
 						a.ActiveQuestion = q.Number
 						a.saveAttempt(att)
 					}

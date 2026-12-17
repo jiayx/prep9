@@ -474,6 +474,42 @@ func (a *App) viewDragMatchGroup(c *ui.Context, pal ExamPalette, fs float32, pre
 	})
 }
 
+// isRadioMatrixGroup reports whether g should render as the Official Inspera Radio Matrix Table
+// (left column: numbered statements; right columns: A..J radio cells).
+// Applies to explicit layout="matrix" groups AND Reading matching groups (Matching Information A-G,
+// Matching Features A-E, Matching Sentence Endings A-I) where all questions share 2..10 short option keys.
+func isRadioMatrixGroup(g *pack.QuestionGroup, section string) bool {
+	if g == nil || len(g.Questions) == 0 {
+		return false
+	}
+	if g.Layout == "matrix" {
+		return len(g.Questions[0].Options) > 0
+	}
+	if section != "reading" || len(g.Questions) < 2 {
+		return false
+	}
+	baseOpts := g.Questions[0].Options
+	if len(baseOpts) < 2 || len(baseOpts) > 10 {
+		return false
+	}
+	for _, opt := range baseOpts {
+		if len(strings.TrimSpace(opt.Value)) > 4 {
+			return false
+		}
+	}
+	for _, q := range g.Questions {
+		if q.Type != "match" || len(q.Options) != len(baseOpts) {
+			return false
+		}
+		for i := range baseOpts {
+			if q.Options[i].Value != baseOpts[i].Value {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // viewMatrixQuestionGroup renders the Official Inspera Radio Matrix Table (e.g. Which paragraph A-J contains...):
 // left column shows numbered statements, right columns show A..J radio cells.
 func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32, prefix string, g *pack.QuestionGroup, answers map[int]string, att *state.Attempt) {
@@ -485,10 +521,10 @@ func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32
 	ui.Column(c.Key("mat-tbl-"+g.ID)).FillWidth().Border(1, pal.Border).Radius(4).Children(func() {
 		// Header Row
 		ui.Row(c).FillWidth().Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Statement").FontSize(fs - 1.5).Bold().TextColor(pal.TextSecondary).Grow(1).MinWidth(0)
+			ui.Text(c, "").FontSize(fs - 1.5).Grow(1).MinWidth(0)
 			for _, col := range cols {
-				ui.Box(c).Width(30).Shrink(0).Center().Children(func() {
-					ui.Text(c, col.Value).FontSize(fs - 1.5).Bold().TextColor(pal.Text)
+				ui.Box(c).Width(32).Shrink(0).Center().Children(func() {
+					ui.Text(c, col.Value).FontSize(fs - 1).Bold().TextColor(pal.Text)
 				})
 			}
 		})
@@ -497,15 +533,25 @@ func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32
 		for qi := range g.Questions {
 			q := &g.Questions[qi]
 			curVal := strings.TrimSpace(answers[q.Number])
+			isActive := a.ActiveQuestion == q.Number
 			rowBg := pal.Surface
 			if qi%2 == 1 {
 				rowBg = pal.SurfaceAlt
 			}
 			ui.Row(c.Key(fmt.Sprintf("mat-row-%s-%d", g.ID, q.Number))).FillWidth().Background(rowBg).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).AlignItems(ui.Center).Children(func() {
-				// Question number + annotatable prompt
+				// Question number box (Inspera active blue border) + annotatable prompt
 				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Start).Padding(0, 8, 0, 0).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs - 1).Bold().LineHeight(1.8).TextColor(pal.Text).Width(24).Shrink(0)
+					numBdr := ui.RGBA(0, 0, 0, 0)
+					if isActive {
+						numBdr = pal.ActiveBlue
+					}
+					if ui.Box(c.Key(fmt.Sprintf("mqnum-%d", q.Number))).MinWidth(26).Height(fs*1.65).Padding(0, 4).
+						Border(1.5, numBdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs - 1).Bold().TextColor(pal.Text)
+					}).Clicked() {
+						a.ActiveQuestion = q.Number
+					}
 					a.viewAnnotatableTextStyled(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-mqp-%d", prefix, q.Number), q.Prompt, att)
 				})
 
@@ -517,9 +563,9 @@ func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32
 					if selected {
 						cellBg = pal.SelectedRowBg
 					}
-					cell := ui.Box(c.Key(fmt.Sprintf("mcell-%d-%s", q.Number, colVal))).Width(30).Height(30).Radius(4).Background(cellBg).Center().Shrink(0).Cursor(ui.CursorPointer)
+					cell := ui.Box(c.Key(fmt.Sprintf("mcell-%d-%s", q.Number, colVal))).Width(32).Height(32).Radius(4).Background(cellBg).Center().Shrink(0).Cursor(ui.CursorPointer)
 					if !selected && cell.Hovered() {
-						cell.Background(ui.Hex("#eff6ff"))
+						cell.Background(pal.SelectedRowBg)
 					}
 					cell.Children(func() {
 						outerBdr := pal.BorderStrong

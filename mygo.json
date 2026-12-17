@@ -11,5 +11,14 @@
   "macos": {
     "icon": "icon/AppIcon.icns",
     "minimumSystemVersion": "12.0"
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "multipleWindows": true,
+    "backgroundModes": ["audio"],
+    "infoPlist": {
+      "UIFileSharingEnabled": true,
+      "LSSupportsOpeningDocumentsInPlace": true
+    }
   }
 }

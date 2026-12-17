@@ -1,3 +1,5 @@
+//go:build !js
+
 package pack
 
 import (
@@ -10,10 +12,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -27,11 +28,19 @@ type Manager struct {
 // NewManager creates a Manager rooted at the OS application data directory (or custom dir).
 func NewManager(rootDir string) (*Manager, error) {
 	if rootDir == "" {
-		cfg, err := os.UserConfigDir()
-		if err != nil {
-			return nil, err
+		if runtime.GOOS == "ios" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
+			rootDir = filepath.Join(home, "Documents", "packs")
+		} else {
+			cfg, err := os.UserConfigDir()
+			if err != nil {
+				return nil, err
+			}
+			rootDir = filepath.Join(cfg, "prep9", "packs")
 		}
-		rootDir = filepath.Join(cfg, "prep9", "packs")
 	}
 	if err := os.MkdirAll(rootDir, 0o755); err != nil {
 		return nil, err
@@ -71,29 +80,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 		}
 		var lNums, rNums map[int]bool
 		if tRaw, tErr := os.ReadFile(filepath.Join(dir, "test.json")); tErr == nil {
-			var test IeltsTest
-			if json.Unmarshal(tRaw, &test) == nil {
-				for _, pt := range test.Listening.Parts {
-					for _, g := range pt.Groups {
-						for _, q := range g.Questions {
-							if lNums == nil {
-								lNums = map[int]bool{}
-							}
-							lNums[q.Number] = true
-						}
-					}
-				}
-				for _, ps := range test.Reading.Passages {
-					for _, g := range ps.Groups {
-						for _, q := range g.Questions {
-							if rNums == nil {
-								rNums = map[int]bool{}
-							}
-							rNums[q.Number] = true
-						}
-					}
-				}
-			}
+			lNums, rNums = collectTestQuestionNums(tRaw)
 		}
 		out = append(out, InstalledPack{
 			Manifest:       man,
@@ -104,15 +91,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 			ReadingQNums:   rNums,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Manifest.Book != out[j].Manifest.Book {
-			return out[i].Manifest.Book < out[j].Manifest.Book
-		}
-		if out[i].Manifest.TestNumber != out[j].Manifest.TestNumber {
-			return out[i].Manifest.TestNumber < out[j].Manifest.TestNumber
-		}
-		return out[i].Manifest.ID < out[j].Manifest.ID
-	})
+	sortInstalledPacks(out)
 	return out, nil
 }
 
@@ -149,8 +128,13 @@ func (m *Manager) LoadTimings(packID string) (TestTimings, error) {
 
 // ResolveAsset returns the safe absolute path of a pack-relative asset (e.g. "audio/p1.mp3").
 func (m *Manager) ResolveAsset(packID, relPath string) string {
-	clean := filepath.Clean("/" + strings.TrimPrefix(relPath, "/"))
-	return filepath.Join(m.RootDir, sanitizeID(packID), strings.TrimPrefix(clean, string(filepath.Separator)))
+	clean := cleanAssetRelPath(relPath)
+	return filepath.Join(m.RootDir, sanitizeID(packID), filepath.FromSlash(clean))
+}
+
+// ReadAssetBytes reads raw bytes of a pack-relative asset.
+func (m *Manager) ReadAssetBytes(packID, relPath string) ([]byte, error) {
+	return os.ReadFile(m.ResolveAsset(packID, relPath))
 }
 
 // RemovePack deletes an installed pack directory.
@@ -202,37 +186,6 @@ func (m *Manager) FetchCatalog(ctx context.Context, sourceURL string) (*Catalog,
 	}
 	resolveCatalogDownloadURLs(&cat, sourceURL)
 	return &cat, nil
-}
-
-// resolveCatalogDownloadURLs resolves relative entry.DownloadURL paths against the catalog's own
-// HTTP(S) URL or local directory so catalogs stay portable without hardcoding absolute prefixes.
-func resolveCatalogDownloadURLs(cat *Catalog, sourceURL string) {
-	isHTTP := strings.HasPrefix(sourceURL, "http://") || strings.HasPrefix(sourceURL, "https://")
-	var baseURL *url.URL
-	var localDir string
-	if isHTTP {
-		baseURL, _ = url.Parse(sourceURL)
-	} else {
-		localDir = filepath.Dir(strings.TrimPrefix(sourceURL, "file://"))
-	}
-
-	for i := range cat.Packs {
-		dl := strings.TrimSpace(cat.Packs[i].DownloadURL)
-		if dl == "" ||
-			strings.HasPrefix(dl, "http://") ||
-			strings.HasPrefix(dl, "https://") ||
-			strings.HasPrefix(dl, "file://") ||
-			filepath.IsAbs(dl) {
-			continue
-		}
-		if isHTTP && baseURL != nil {
-			if ref, err := url.Parse(dl); err == nil {
-				cat.Packs[i].DownloadURL = baseURL.ResolveReference(ref).String()
-			}
-		} else if localDir != "" {
-			cat.Packs[i].DownloadURL = filepath.Join(localDir, dl)
-		}
-	}
 }
 
 // DownloadAndInstall downloads a pack .zip from entry.DownloadURL, verifies optional SHA256,
@@ -315,7 +268,6 @@ func (m *Manager) InstallZip(zipPath string) (*InstalledPack, error) {
 	}
 	defer zr.Close()
 
-	// 1. Locate and validate manifest.json (and ensure test.json exists)
 	var manifest *Manifest
 	hasTest := false
 	for _, f := range zr.File {
@@ -407,41 +359,22 @@ func (m *Manager) InstallZip(zipPath string) (*InstalledPack, error) {
 	}, nil
 }
 
-func copyWithProgress(ctx context.Context, dst io.Writer, src io.Reader, total int64, onProgress func(int64, int64)) error {
-	buf := make([]byte, 32*1024)
-	var written int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, err := src.Read(buf)
-		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
-				return werr
-			}
-			written += int64(n)
-			if onProgress != nil {
-				onProgress(written, total)
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
+// InstallZipBytes writes raw bytes to a temp file and installs via InstallZip.
+func (m *Manager) InstallZipBytes(data []byte) (*InstalledPack, error) {
+	tmpFile, err := os.CreateTemp("", "ielts-pack-bytes-*.zip")
+	if err != nil {
+		return nil, err
 	}
-}
-
-func sanitizeID(id string) string {
-	id = strings.TrimSpace(id)
-	var b strings.Builder
-	for _, r := range id {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmpFile.Write(data); err != nil {
+		tmpFile.Close()
+		return nil, err
 	}
-	return b.String()
+	if err := tmpFile.Close(); err != nil {
+		return nil, err
+	}
+	return m.InstallZip(tmpPath)
 }
 
 func dirSize(dir string) int64 {

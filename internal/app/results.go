@@ -66,7 +66,7 @@ var (
 	inlineQuoteRe       = regexp.MustCompile(`[“"]([^”"\n]{6,420})[”"]|‘([^’\n]{6,420})’`)
 	parenEnglishQuoteRe = regexp.MustCompile(`[（(]([A-Za-z][A-Za-z0-9 ,.;:'’\-–—$%]{10,160})[）)]`)
 	paraLetterRefRe     = regexp.MustCompile(`(?i)(?:Paragraph\s+([A-Z])\b|\b([A-Z])\s*段)`)
-	paraNumRefRe        = regexp.MustCompile(`第\s*([0-9一二三四五六七八九十]+)\s*段`)
+	paraNumRefRe        = regexp.MustCompile(`(?i)(?:Paragraph|Para\.?)\s+(\d+)\b|第\s*([0-9一二三四五六七八九十]+)\s*段`)
 )
 
 type evidenceQuote struct {
@@ -137,7 +137,11 @@ func resolveParagraphHint(text string, paragraphs []pack.Paragraph) int {
 		}
 	}
 	if m := paraNumRefRe.FindStringSubmatch(text); m != nil {
-		n := chineseNumToInt(m[1])
+		numStr := m[1]
+		if numStr == "" {
+			numStr = m[2]
+		}
+		n := chineseNumToInt(numStr)
 		if n >= 1 && n <= len(paragraphs) {
 			return n - 1
 		}
