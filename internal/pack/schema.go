@@ -172,14 +172,21 @@ type WritingTask1 struct {
 	SampleNotes        []string      `json:"sampleNotes,omitempty"`
 }
 
+type VisualTable struct {
+	Title   string     `json:"title,omitempty"`
+	Headers []string   `json:"headers,omitempty"`
+	Rows    [][]string `json:"rows,omitempty"`
+}
+
 type WritingVisual struct {
-	Kind      string     `json:"kind"` // "image" | "bar" | "line" | "pie" | "table" | "process"
-	Title     string     `json:"title,omitempty"`
-	ImageURL  string     `json:"imageUrl,omitempty"`
-	ImageURLs []string   `json:"imageUrls,omitempty"`
-	Caption   string     `json:"caption,omitempty"`
-	Headers   []string   `json:"headers,omitempty"`
-	Rows      [][]string `json:"rows,omitempty"`
+	Kind      string        `json:"kind"` // "image" | "bar" | "line" | "pie" | "table" | "process"
+	Title     string        `json:"title,omitempty"`
+	ImageURL  string        `json:"imageUrl,omitempty"`
+	ImageURLs []string      `json:"imageUrls,omitempty"`
+	Caption   string        `json:"caption,omitempty"`
+	Headers   []string      `json:"headers,omitempty"`
+	Rows      [][]string    `json:"rows,omitempty"`
+	Tables    []VisualTable `json:"tables,omitempty"`
 }
 
 type WritingTask2 struct {

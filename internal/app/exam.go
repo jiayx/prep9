@@ -397,6 +397,49 @@ func (a *App) viewPackImage(c *ui.Context, pal ExamPalette, imgURL string, colW 
 	})
 }
 
+func viewVisualTable(c *ui.Context, pal ExamPalette, fs float32, title string, headers []string, rows [][]string) {
+	ui.Column(c).FillWidth().Border(1, pal.BorderStrong).Radius(4).Background(pal.Surface).Children(func() {
+		if title != "" {
+			ui.Box(c).FillWidth().Padding(8, 12).Background(pal.PartBannerBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
+				ui.Text(c, title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+			})
+		}
+		if len(headers) > 0 {
+			ui.Row(c).FillWidth().Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.BorderStrong).AlignItems(ui.Stretch).Children(func() {
+				for hi, h := range headers {
+					cell := ui.Box(c).Grow(1).MinWidth(0).Padding(8, 10)
+					if hi > 0 {
+						cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+					}
+					cell.Children(func() {
+						ui.Text(c, h).FontSize(fs - 2).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
+					})
+				}
+			})
+		}
+		for ri, row := range rows {
+			rowBg := pal.Surface
+			if ri%2 == 1 {
+				rowBg = pal.SurfaceAlt
+			}
+			ui.Row(c).FillWidth().Background(rowBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
+				for ci, val := range row {
+					cell := ui.Box(c).Grow(1).MinWidth(0).Padding(7, 10)
+					if ci > 0 {
+						cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+					}
+					cell.Children(func() {
+						txt := ui.Text(c, val).FontSize(fs - 1.5).LineHeight(1.35).TextColor(pal.Text).FillWidth()
+						if ci == 0 {
+							txt.Bold()
+						}
+					})
+				}
+			})
+		}
+	})
+}
+
 func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
 	isTask1 := a.ActivePart != 2
 	minWords := a.ActiveTest.Writing.Task1.MinWords
@@ -429,51 +472,15 @@ func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 							leftW = 480
 						}
 						w1Imgs := collectImageURLs(t1.Visual.ImageURL, t1.Visual.ImageURLs)
-						if len(w1Imgs) > 0 {
-							for _, imgURL := range w1Imgs {
-								a.viewPackImage(c, pal, imgURL, leftW)
+						for _, imgURL := range w1Imgs {
+							a.viewPackImage(c, pal, imgURL, leftW)
+						}
+						if len(t1.Visual.Tables) > 0 {
+							for _, tbl := range t1.Visual.Tables {
+								viewVisualTable(c, pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
 							}
 						} else if len(t1.Visual.Headers) > 0 || len(t1.Visual.Rows) > 0 {
-							ui.Column(c).FillWidth().Border(1, pal.BorderStrong).Radius(4).Background(pal.Surface).Children(func() {
-								if t1.Visual.Title != "" {
-									ui.Box(c).FillWidth().Padding(8, 12).Background(pal.PartBannerBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-										ui.Text(c, t1.Visual.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
-									})
-								}
-								if len(t1.Visual.Headers) > 0 {
-									ui.Row(c).FillWidth().Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.BorderStrong).AlignItems(ui.Stretch).Children(func() {
-										for hi, h := range t1.Visual.Headers {
-											cell := ui.Box(c).Grow(1).MinWidth(0).Padding(8, 10)
-											if hi > 0 {
-												cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
-											}
-											cell.Children(func() {
-												ui.Text(c, h).FontSize(fs - 2).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
-											})
-										}
-									})
-								}
-								for ri, row := range t1.Visual.Rows {
-									rowBg := pal.Surface
-									if ri%2 == 1 {
-										rowBg = pal.SurfaceAlt
-									}
-									ui.Row(c).FillWidth().Background(rowBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
-										for ci, val := range row {
-											cell := ui.Box(c).Grow(1).MinWidth(0).Padding(7, 10)
-											if ci > 0 {
-												cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
-											}
-											cell.Children(func() {
-												txt := ui.Text(c, val).FontSize(fs - 1.5).LineHeight(1.35).TextColor(pal.Text).FillWidth()
-												if ci == 0 {
-													txt.Bold()
-												}
-											})
-										}
-									})
-								}
-							})
+							viewVisualTable(c, pal, fs, t1.Visual.Title, t1.Visual.Headers, t1.Visual.Rows)
 						}
 						if t1.Visual.Caption != "" {
 							ui.Text(c, t1.Visual.Caption).FontSize(fs - 2).TextColor(pal.TextMuted).FillWidth()
