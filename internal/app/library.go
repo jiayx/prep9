@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
-	"github.com/jiayx/prep9/internal/scoring"
 	"github.com/jiayx/prep9/internal/state"
 )
 
@@ -59,25 +58,47 @@ func (a *App) viewHome(c *ui.Context) {
 
 		// Main Content Canvas
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(t.Background).Children(func() {
-			// Subtle draggable top bar matching window chrome
-			ui.Box(c).FillWidth().Height(max(bar.Height, 16)).DragWindow()
-
-			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(8, 32, 24, 32).Gap(16).Children(func() {
-				switch HomeTab(a.HomeTab) {
-				case HomeTabOverview:
-					a.viewOverview(c)
-				case HomeTabStore:
-					a.viewStore(c)
-				case HomeTabVocab:
-					a.viewVocab(c)
-				case HomeTabSettings:
-					a.viewSettings(c)
-				default:
-					a.viewLibrary(c)
-				}
-			})
+			switch HomeTab(a.HomeTab) {
+			case HomeTabOverview:
+				a.viewOverview(c)
+			case HomeTabStore:
+				a.viewStore(c)
+			case HomeTabVocab:
+				a.viewVocab(c)
+			case HomeTabSettings:
+				a.viewSettings(c)
+			default:
+				a.viewLibrary(c)
+			}
 		})
 	})
+}
+
+// viewHomeTopBar renders a unified 52px header toolbar across all Home tabs
+// (flush with macOS traffic lights, and a clean sticky top bar on Windows, iPadOS & Web).
+func viewHomeTopBar(c *ui.Context, title string, leftExtra func(), rightActions func()) {
+	t := c.Theme()
+	bar := c.TitleBar()
+	hdrH := max(bar.Height, 52)
+	ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 24).Background(t.Surface).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Gap(12).DragWindow().Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+			ui.Text(c, title).FontSize(16.5).Bold().TextColor(t.Text)
+			if leftExtra != nil {
+				leftExtra()
+			}
+		})
+		ui.Spacer(c).DragWindow()
+		if rightActions != nil {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(rightActions)
+		}
+	})
+}
+
+// viewHomePage enforces identical 52px topbar + 24px horizontal margins across all Home tabs.
+func viewHomePage(c *ui.Context, title string, leftExtra func(), rightActions func(), body func()) {
+	viewHomeTopBar(c, title, leftExtra, rightActions)
+	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(18, 24, 24, 24).Gap(14).Children(body)
 }
 
 func (a *App) viewSidebarNavItem(c *ui.Context, key, tabID, label, count string) {
@@ -85,17 +106,17 @@ func (a *App) viewSidebarNavItem(c *ui.Context, key, tabID, label, count string)
 	isDark := a.State.Settings.Theme == state.ThemeDark
 	active := a.HomeTab == tabID
 	bg := ui.RGBA(0, 0, 0, 0)
+	bdr := ui.RGBA(0, 0, 0, 0)
 	fg := t.TextMuted
 	if active {
 		bg = t.Surface
+		bdr = t.Border
 		fg = t.Text
 	}
 
-	row := ui.Row(c.Key(key)).FillWidth().Padding(9, 12).Radius(8).Background(bg).
+	row := ui.Row(c.Key(key)).FillWidth().Padding(9, 12).Radius(8).Background(bg).Border(1, bdr).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
-	if active {
-		row.Border(1, t.Border)
-	} else if row.Hovered() {
+	if !active && row.Hovered() {
 		if isDark {
 			row.Background(ui.Hex("#1e293b"))
 		} else {
@@ -103,10 +124,7 @@ func (a *App) viewSidebarNavItem(c *ui.Context, key, tabID, label, count string)
 		}
 	}
 	row.Children(func() {
-		el := ui.Text(c, label).FontSize(13.5).TextColor(fg)
-		if active {
-			el.Bold()
-		}
+		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(fg)
 		if count != "" {
 			pillBg := t.SurfaceHover
 			pillFg := t.TextMuted
@@ -129,24 +147,33 @@ func (a *App) viewSidebarNavItem(c *ui.Context, key, tabID, label, count string)
 }
 
 func (a *App) viewLibrary(c *ui.Context) {
+	wp := workspacePalette(c)
+
+	viewHomePage(c, "Test Library", func() {
+		if len(a.Installed) > 0 {
+			lbl := fmt.Sprintf("%d packs", len(a.Installed))
+			if len(a.Installed) == 1 {
+				lbl = "1 pack"
+			}
+			ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
+				ui.Text(c, lbl).FontSize(11.5).Bold().TextColor(wp.ChipFg)
+			})
+		}
+	}, func() {
+		ui.TextInput(c.Key("lib-search"), &a.SearchQuery).Placeholder("Search packs...").Width(220)
+		if ui.PrimaryButton(c.Key("lib-import"), "+ Import .zip").Clicked() {
+			a.OpenImportDialog()
+		}
+	}, func() {
+		a.viewLibraryBody(c)
+	})
+}
+
+func (a *App) viewLibraryBody(c *ui.Context) {
 	t := c.Theme()
 
-	// Page Header
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(16).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "Test Library").FontSize(24).Bold().TextColor(t.Text)
-			ui.Text(c, "Offline Inspera-style IELTS mock exams. Drag & drop any .zip pack onto this window.").FontSize(13).TextColor(t.TextMuted).FillWidth()
-		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.TextInput(c.Key("lib-search"), &a.SearchQuery).Placeholder("Search packs...").Width(220)
-			if ui.PrimaryButton(c.Key("lib-import"), "+ Import .zip").Clicked() {
-				a.OpenImportDialog()
-			}
-		})
-	})
-
 	if len(a.Installed) == 0 {
-		ui.Column(c).FillWidth().Grow(1).Center().Gap(12).Background(t.Surface).Radius(14).
+		ui.Column(c).FillWidth().Grow(1).Center().Gap(12).Background(t.Surface).Radius(12).
 			Border(1, t.Border).Padding(48).Children(func() {
 			ui.Text(c, "No IELTS Packs Installed Yet").FontSize(19).Bold().TextColor(t.Text)
 			ui.Text(c, "This native client ships with zero bundled questions. Subscribe to a catalog.json URL in Pack Store, or drag a local .zip pack here.").FontSize(13.5).TextColor(t.TextMuted)
@@ -181,7 +208,7 @@ func (a *App) viewLibrary(c *ui.Context) {
 		}
 		if picked := viewSegmentedTabs(c, "lib-view", viewMode, []segmentedTab{
 			{ID: "cards", Label: "Cards"},
-			{ID: "compact", Label: "Compact"},
+			{ID: "compact", Label: "List"},
 		}, 12); picked != "" {
 			a.LibraryCompact = picked == "compact"
 		}
@@ -226,34 +253,68 @@ func (a *App) viewLibrary(c *ui.Context) {
 		filtered = append(filtered, p)
 	}
 
+	if len(filtered) == 0 {
+		ui.Column(c).FillWidth().Grow(1).Center().Gap(8).Background(t.Surface).Radius(12).
+			Border(1, t.Border).Padding(36).Children(func() {
+			ui.Text(c, "No packs match the current filter.").FontSize(13.5).TextColor(t.TextMuted)
+		})
+		return
+	}
+
+	if a.LibraryCompact {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Background(t.Surface).Radius(12).Border(1, t.Border).Clip().Children(func() {
+			ui.Scroll(c.Key("lib-scroll")).TrackScroll(&a.LibraryScroll).Fill().Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
+					for i, p := range filtered {
+						a.viewInstalledCompactRow(c, p, i < len(filtered)-1)
+					}
+				})
+			})
+		})
+		return
+	}
+
+	// Responsive 2-column card grid (1 column on narrower viewports)
+	winW, _ := c.Size()
+	cols := 2
+	if winW > 0 && winW < 960 {
+		cols = 1
+	}
+
 	ui.Scroll(c.Key("lib-scroll")).TrackScroll(&a.LibraryScroll).FillWidth().Grow(1).Children(func() {
-		gap := float32(14)
-		if a.LibraryCompact {
-			gap = 6
-		}
-		ui.Column(c).FillWidth().Gap(gap).Padding(2, 14, 24, 4).Children(func() {
-			for _, p := range filtered {
-				if a.LibraryCompact {
-					a.viewInstalledCompactRow(c, p)
-				} else {
-					a.viewInstalledCard(c, p)
-				}
-			}
-			if len(filtered) == 0 {
-				ui.Text(c, "No packs match the current filter.").FontSize(13).TextColor(t.TextMuted).Padding(16, 4)
+		ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 20, 0).Children(func() {
+			for i := 0; i < len(filtered); i += cols {
+				ui.Row(c.Key(fmt.Sprintf("lib-grid-r-%d", i))).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
+					for j := 0; j < cols; j++ {
+						idx := i + j
+						if idx < len(filtered) {
+							a.viewInstalledCard(c, filtered[idx])
+						} else {
+							// Empty spacer to keep odd last card aligned to half width
+							ui.Box(c).Grow(1).MinWidth(0)
+						}
+					}
+				})
 			}
 		})
 	})
 }
 
-func (a *App) viewInstalledCompactRow(c *ui.Context, p pack.InstalledPack) {
+func (a *App) viewInstalledCompactRow(c *ui.Context, p pack.InstalledPack, withDivider bool) {
 	t := c.Theme()
 	wp := workspacePalette(c)
 	isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
 	rec := a.State.LatestRecord(p.Manifest.ID)
 
-	ui.Row(c.Key("crow-"+p.Manifest.ID)).FillWidth().Padding(10, 14).Radius(9).
-		Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+	row := ui.Row(c.Key("crow-"+p.Manifest.ID)).FillWidth().Padding(11, 22, 11, 18).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12)
+	if withDivider {
+		row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+	}
+	if row.Hovered() {
+		row.Background(wp.RowHover)
+	}
+	row.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, p.Manifest.Title).FontSize(13.5).Bold().TextColor(t.Text)
 			if rec != nil && rec.Total > 0 {
@@ -290,123 +351,128 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 	t := c.Theme()
 	wp := workspacePalette(c)
 	att, hasAttempt := a.State.Attempts[p.Manifest.ID]
+	isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
+	rec := a.State.LatestRecord(p.Manifest.ID)
 
-	ui.Column(c.Key("card-"+p.Manifest.ID)).FillWidth().Padding(18, 22).Radius(12).
-		Background(t.Surface).Border(1, t.Border).Gap(12).Children(func() {
-		// Top Row: Title + Metadata pills + Remove
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, p.Manifest.Title).FontSize(16).Bold().TextColor(t.Text)
-				kind := p.Manifest.Kind
-				if kind == "" {
-					kind = "Academic"
-				}
-				ui.Box(c).Padding(2, 8).Radius(999).Background(wp.BlueBg).Children(func() {
-					ui.Text(c, kind).FontSize(11).Bold().TextColor(wp.BlueFg)
+	ui.Column(c.Key("card-"+p.Manifest.ID)).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Justify(ui.SpaceBetween).Gap(14).Children(func() {
+		// Top section: Title + Status Pill + ⋯ menu + single muted metadata line
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, p.Manifest.Title).FontSize(15).Bold().TextColor(t.Text)
+					if rec != nil && rec.Total > 0 {
+						pct := int(math.Round(float64(rec.RawScore) * 100 / float64(rec.Total)))
+						ui.Box(c).Padding(1, 8).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
+							ui.Textf(c, "%d/%d · %d%%", rec.RawScore, rec.Total, pct).FontSize(11).Bold().TextColor(wp.GreenFg)
+						})
+					} else if hasAttempt {
+						ui.Box(c).Padding(1, 8).Radius(999).Background(wp.BlueBg).Shrink(0).Children(func() {
+							ui.Text(c, "In Progress").FontSize(11).Bold().TextColor(wp.BlueFg)
+						})
+					}
 				})
-				ui.Box(c).Padding(2, 8).Radius(999).Background(wp.ChipBg).Children(func() {
-					ui.Text(c, formatBytes(p.SizeOnDisk)).FontSize(11).TextColor(wp.ChipFg)
+
+				moreBtn := ui.ButtonBase(c.Key("more-"+p.Manifest.ID)).Padding(3, 7).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
+				if moreBtn.Hovered() {
+					moreBtn.Background(wp.RowHover)
+				}
+				moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+					if hasAttempt {
+						if m.Item("Reset Progress").Chosen() {
+							a.ResetTest(p.Manifest.ID, p.Manifest.Title)
+						}
+					}
+					if m.Item("Remove Pack").Chosen() {
+						_ = a.Packs.RemovePack(p.Manifest.ID)
+						a.RefreshInstalled()
+						a.ShowToast(fmt.Sprintf("Removed %s", p.Manifest.Title), false)
+					}
+				}).Children(func() {
+					ui.Text(c, "⋯").FontSize(15).Bold().TextColor(t.TextMuted)
 				})
-				if rec := a.State.LatestRecord(p.Manifest.ID); rec != nil && rec.Total > 0 {
-					pct := int(math.Round(float64(rec.RawScore) * 100 / float64(rec.Total)))
-					ui.Box(c).Padding(2, 8).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
-						ui.Textf(c, "Last %d/%d · %d%%", rec.RawScore, rec.Total, pct).FontSize(11).Bold().TextColor(wp.GreenFg)
-					})
-				}
-				if !p.InstalledAt.IsZero() {
-					ui.Textf(c, "Downloaded %s", p.InstalledAt.Local().Format("01-02 15:04")).FontSize(11.5).TextColor(t.TextMuted)
-				}
 			})
-			if ui.Button(c.Key("del-"+p.Manifest.ID), "Remove").Clicked() {
-				_ = a.Packs.RemovePack(p.Manifest.ID)
-				a.RefreshInstalled()
-				a.ShowToast(fmt.Sprintf("Removed %s", p.Manifest.Title), false)
+
+			meta := make([]string, 0, 5)
+			if p.Manifest.Book != "" {
+				meta = append(meta, p.Manifest.Book)
+			}
+			if p.SizeOnDisk > 0 {
+				meta = append(meta, formatBytes(p.SizeOnDisk))
+			}
+			if hasAttempt {
+				rAnswered := countValidAnswers(att.ReadingAnswers, p.ReadingQNums)
+				rTotal := len(p.ReadingQNums)
+				if rTotal == 0 {
+					rTotal = 40
+				}
+				if isReadingOnly {
+					meta = append(meta, fmt.Sprintf("Reading %d/%d", rAnswered, rTotal))
+				} else {
+					lAnswered := countValidAnswers(att.ListeningAnswers, p.ListeningQNums)
+					lTotal := len(p.ListeningQNums)
+					if lTotal == 0 {
+						lTotal = 40
+					}
+					meta = append(meta, fmt.Sprintf("L %d/%d · R %d/%d", lAnswered, lTotal, rAnswered, rTotal))
+				}
+				meta = append(meta, "Saved "+att.UpdatedAt.Local().Format("01-02 15:04"))
+			}
+			if len(meta) > 0 {
+				ui.Text(c, strings.Join(meta, "  ·  ")).FontSize(12).TextColor(t.TextMuted).FillWidth()
 			}
 		})
 
-		// Topic Tags Chips
-		if len(p.Manifest.Tags) > 0 {
-			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-				for ti, tag := range p.Manifest.Tags {
-					ui.Box(c.Key(fmt.Sprintf("tag-%s-%d", p.Manifest.ID, ti))).Padding(3, 9).Radius(6).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).Children(func() {
-						ui.Text(c, tag).FontSize(11.5).TextColor(wp.ChipFg)
-					})
-				}
-			})
-		}
-
-		// Saved Progress Strip
-		isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
-		if hasAttempt {
-			rAnswered := countValidAnswers(att.ReadingAnswers, p.ReadingQNums)
-			rTotal := len(p.ReadingQNums)
-			lAnswered := countValidAnswers(att.ListeningAnswers, p.ListeningQNums)
-			lTotal := len(p.ListeningQNums)
-			if lTotal == 0 {
-				lTotal = 40
-			}
-			if rTotal == 0 {
-				rTotal = 40
-			}
-			ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).AlignItems(ui.Center).Gap(14).Children(func() {
-				ui.Textf(c, "Last saved %s", att.UpdatedAt.Local().Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
+		// Bottom action bar: Primary Start + quiet section quick links (L/R/W) + Review
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
+			Padding(10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(wp.Divider).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				if isReadingOnly {
-					ui.Textf(c, "Reading %d/%d answered", rAnswered, rTotal).FontSize(12).Bold().TextColor(wp.GreenFg)
-				} else {
-					ui.Textf(c, "Listening %d/%d", lAnswered, lTotal).FontSize(12).Bold().TextColor(wp.BlueFg)
-					ui.Textf(c, "Reading %d/%d", rAnswered, rTotal).FontSize(12).Bold().TextColor(wp.GreenFg)
-					ui.Textf(c, "Writing %d words", scoring.CountWords(att.WritingTask1)+scoring.CountWords(att.WritingTask2)).FontSize(12).Bold().TextColor(wp.AmberFg)
-				}
-			})
-		}
-
-		// Action Footer Bar
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Padding(2, 0, 0, 0).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				if isReadingOnly {
-					if ui.PrimaryButton(c.Key("r-only-"+p.Manifest.ID), "Start Reading").Clicked() {
+					startLbl := "Start"
+					if hasAttempt {
+						startLbl = "Continue"
+					}
+					if ui.PrimaryButton(c.Key("r-only-"+p.Manifest.ID), startLbl).Clicked() {
 						a.OpenTest(p.Manifest.ID, "reading", "single")
 					}
 				} else {
-					if ui.PrimaryButton(c.Key("full-"+p.Manifest.ID), "Start Full Mock").Clicked() {
+					startLbl := "Start Mock"
+					if hasAttempt {
+						startLbl = "Continue"
+					}
+					if ui.PrimaryButton(c.Key("full-"+p.Manifest.ID), startLbl).Clicked() {
 						a.OpenTest(p.Manifest.ID, "listening", "full")
 					}
-					if ui.Button(c.Key("l-"+p.Manifest.ID), "Listening").Clicked() {
-						a.OpenTest(p.Manifest.ID, "listening", "single")
-					}
-					if ui.Button(c.Key("r-"+p.Manifest.ID), "Reading").Clicked() {
-						a.OpenTest(p.Manifest.ID, "reading", "single")
-					}
-					if ui.Button(c.Key("w-"+p.Manifest.ID), "Writing").Clicked() {
-						a.OpenTest(p.Manifest.ID, "writing", "single")
+					for _, sec := range []struct {
+						id, lbl string
+					}{
+						{"listening", "Listening"},
+						{"reading", "Reading"},
+						{"writing", "Writing"},
+					} {
+						sb := ui.ButtonBase(c.Key(sec.id+"-"+p.Manifest.ID)).Padding(5, 8).Radius(6).Cursor(ui.CursorPointer)
+						fg := t.TextMuted
+						if sb.Hovered() {
+							sb.Background(wp.RowHover)
+							fg = t.Text
+						}
+						sb.Children(func() {
+							ui.Text(c, sec.lbl).FontSize(12).FontWeight(500).TextColor(fg)
+						})
+						if sb.Clicked() {
+							a.OpenTest(p.Manifest.ID, sec.id, "single")
+						}
 					}
 				}
 			})
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				if hasAttempt {
-					if a.ConfirmResetPackID == p.Manifest.ID {
-						if ui.Button(c.Key("rst-cancel-"+p.Manifest.ID), "Cancel").Clicked() {
-							a.ConfirmResetPackID = ""
-						}
-						if ui.Button(c.Key("rst-ok-"+p.Manifest.ID), "Confirm Reset").TextColor(ui.Hex("#dc2626")).Clicked() {
-							a.ResetTest(p.Manifest.ID, p.Manifest.Title)
-						}
-					} else {
-						if ui.Button(c.Key("rst-"+p.Manifest.ID), "Restart").Clicked() {
-							a.ConfirmResetPackID = p.Manifest.ID
-						}
-					}
-				}
-				revTab := "listening"
-				revLabel := "Review & Transcript"
-				if isReadingOnly {
-					revTab = "reading"
-					revLabel = "Review Answers"
-				}
-				if ui.Button(c.Key("rev-"+p.Manifest.ID), revLabel).Clicked() {
-					a.OpenResults(p.Manifest.ID, revTab)
-				}
-			})
+
+			revTab := "listening"
+			if isReadingOnly {
+				revTab = "reading"
+			}
+			if ui.Button(c.Key("rev-"+p.Manifest.ID), "Review").Clicked() {
+				a.OpenResults(p.Manifest.ID, revTab)
+			}
 		})
 	})
 }

@@ -226,151 +226,147 @@ func (a *App) viewStore(c *ui.Context) {
 		})
 	}
 
-	// 1. Compact Top Toolbar
+	// 1. Unified Top Toolbar
 	wp := workspacePalette(c)
 	hasFilters := a.StoreSearch != "" || a.StoreCategory != "All Categories" || a.StoreStatus != "all" || a.StoreSourceURL != "" || len(a.StoreFacets) > 0
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "Pack Store").FontSize(22).Bold().TextColor(t.Text)
-			if len(allItems) > 0 {
-				ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
-					ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(wp.ChipFg)
-				})
+	viewHomePage(c, "Pack Store", func() {
+		if len(allItems) > 0 {
+			ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
+				ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(wp.ChipFg)
+			})
+		}
+		if hasFilters {
+			clrBtn := ui.ButtonBase(c.Key("store-clear-filters")).Padding(2, 9).Radius(999).
+				Background(wp.BlueBg).Border(1, wp.BlueBdr).Cursor(ui.CursorPointer)
+			if clrBtn.Hovered() {
+				clrBtn.Background(wp.RowHover)
 			}
-			if hasFilters {
-				clrBtn := ui.ButtonBase(c.Key("store-clear-filters")).Padding(2, 9).Radius(999).
-					Background(wp.BlueBg).Border(1, wp.BlueBdr).Cursor(ui.CursorPointer)
-				if clrBtn.Hovered() {
-					clrBtn.Background(wp.RowHover)
-				}
-				clrBtn.Children(func() {
-					ui.Text(c, "Clear ×").FontSize(11.5).Bold().TextColor(wp.BlueFg)
-				})
-				if clrBtn.Clicked() {
-					a.StoreSearch = ""
-					a.StoreCategory = "All Categories"
-					a.StoreStatus = "all"
-					a.StoreSourceURL = ""
-					a.StoreFacets = map[string]string{}
-				}
+			clrBtn.Children(func() {
+				ui.Text(c, "Clear ×").FontSize(11.5).Bold().TextColor(wp.BlueFg)
+			})
+			if clrBtn.Clicked() {
+				a.StoreSearch = ""
+				a.StoreCategory = "All Categories"
+				a.StoreStatus = "all"
+				a.StoreSourceURL = ""
+				a.StoreFacets = map[string]string{}
 			}
-		})
+		}
+	}, func() {
+		ui.TextInput(c.Key("store-search"), &a.StoreSearch).Placeholder("Search title, book, tags...").Width(220)
+		srcLbl := fmt.Sprintf("Sources (%d)", len(a.State.CatalogURLs))
+		if ui.Button(c.Key("toggle-sources"), srcLbl).Clicked() {
+			a.StoreSourcesOpen = !a.StoreSourcesOpen
+		}
+		refreshLbl := "Refresh"
+		if a.CatalogLoading {
+			refreshLbl = "Refreshing..."
+		}
+		if ui.Button(c.Key("cat-refresh"), refreshLbl).Disabled(a.CatalogLoading || len(a.State.CatalogURLs) == 0).Clicked() {
+			a.RefreshCatalogs()
+		}
+	}, func() {
 
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.TextInput(c.Key("store-search"), &a.StoreSearch).Placeholder("Search title, book, tags...").Width(220)
-			srcLbl := fmt.Sprintf("Sources (%d)", len(a.State.CatalogURLs))
-			if ui.Button(c.Key("toggle-sources"), srcLbl).Clicked() {
-				a.StoreSourcesOpen = !a.StoreSourcesOpen
-			}
-			refreshLbl := "Refresh"
-			if a.CatalogLoading {
-				refreshLbl = "Refreshing..."
-			}
-			if ui.Button(c.Key("cat-refresh"), refreshLbl).Disabled(a.CatalogLoading || len(a.State.CatalogURLs) == 0).Clicked() {
-				a.RefreshCatalogs()
-			}
-		})
-	})
-
-	// 2. Filter & Sort Bar (when packs are loaded)
-	if len(sources) > 0 {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-				// Source selector when multiple sources exist
-				if len(sources) > 1 {
-					srcOpts := make([]string, 0, len(sources)+1)
-					srcOpts = append(srcOpts, fmt.Sprintf("All Sources (%d)", len(allItems)))
-					curSrcLabel := srcOpts[0]
-					labelToURL := map[string]string{srcOpts[0]: ""}
-					for _, s := range sources {
-						lbl := fmt.Sprintf("%s (%d)", s.name, s.count)
-						srcOpts = append(srcOpts, lbl)
-						labelToURL[lbl] = s.url
-						if s.url == a.StoreSourceURL {
-							curSrcLabel = lbl
+		// 2. Filter & Sort Bar (when packs are loaded)
+		if len(sources) > 0 {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+					// Source selector when multiple sources exist
+					if len(sources) > 1 {
+						srcOpts := make([]string, 0, len(sources)+1)
+						srcOpts = append(srcOpts, fmt.Sprintf("All Sources (%d)", len(allItems)))
+						curSrcLabel := srcOpts[0]
+						labelToURL := map[string]string{srcOpts[0]: ""}
+						for _, s := range sources {
+							lbl := fmt.Sprintf("%s (%d)", s.name, s.count)
+							srcOpts = append(srcOpts, lbl)
+							labelToURL[lbl] = s.url
+							if s.url == a.StoreSourceURL {
+								curSrcLabel = lbl
+							}
+						}
+						if ui.Select(c.Key("store-src-sel"), &curSrcLabel, srcOpts).Width(190).Changed() {
+							a.StoreSourceURL = labelToURL[curSrcLabel]
+							a.StoreCategory = "All Categories"
+							a.StoreFacets = map[string]string{}
 						}
 					}
-					if ui.Select(c.Key("store-src-sel"), &curSrcLabel, srcOpts).Width(190).Changed() {
-						a.StoreSourceURL = labelToURL[curSrcLabel]
-						a.StoreCategory = "All Categories"
-						a.StoreFacets = map[string]string{}
-					}
-				}
 
-				// Category / Book dropdown
-				if len(categories) > 2 {
-					ui.Select(c.Key("store-cat-sel"), &a.StoreCategory, categories).Width(160)
-				}
-
-				// Generic data-driven facet dropdowns (e.g. Frequency, Month, or any custom catalog facet)
-				for _, fk := range facetKeys {
-					opts := facetOpts[fk]
-					allLbl := opts[0]
-					cur := a.StoreFacets[fk]
-					if cur == "" {
-						cur = allLbl
+					// Category / Book dropdown
+					if len(categories) > 2 {
+						ui.Select(c.Key("store-cat-sel"), &a.StoreCategory, categories).Width(160)
 					}
-					if ui.Select(c.Key("store-facet-"+fk), &cur, opts).Width(130).Changed() {
-						if cur == allLbl {
-							delete(a.StoreFacets, fk)
-						} else {
-							a.StoreFacets[fk] = cur
+
+					// Generic data-driven facet dropdowns (e.g. Frequency, Month, or any custom catalog facet)
+					for _, fk := range facetKeys {
+						opts := facetOpts[fk]
+						allLbl := opts[0]
+						cur := a.StoreFacets[fk]
+						if cur == "" {
+							cur = allLbl
+						}
+						if ui.Select(c.Key("store-facet-"+fk), &cur, opts).Width(130).Changed() {
+							if cur == allLbl {
+								delete(a.StoreFacets, fk)
+							} else {
+								a.StoreFacets[fk] = cur
+							}
 						}
 					}
-				}
 
-				// Install status segmented filter
-				if picked := viewSegmentedTabs(c, "sstat", a.StoreStatus, []segmentedTab{
-					{ID: "all", Label: "All"},
-					{ID: "not-installed", Label: "Available"},
-					{ID: "installed", Label: "Installed"},
-				}, 12); picked != "" {
-					a.StoreStatus = picked
-				}
+					// Install status segmented filter
+					if picked := viewSegmentedTabs(c, "sstat", a.StoreStatus, []segmentedTab{
+						{ID: "all", Label: "All"},
+						{ID: "not-installed", Label: "Available"},
+						{ID: "installed", Label: "Installed"},
+					}, 12); picked != "" {
+						a.StoreStatus = picked
+					}
+				})
+
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "Sort:").FontSize(12).TextColor(t.TextMuted)
+					ui.Select(c.Key("store-sort-sel"), &a.StoreSort, []string{
+						"Default",
+						"Title A–Z",
+						"Title Z–A",
+						"Size ↑",
+						"Size ↓",
+						"Book / Part",
+					}).Width(128)
+				})
 			})
-
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "Sort:").FontSize(12).TextColor(t.TextMuted)
-				ui.Select(c.Key("store-sort-sel"), &a.StoreSort, []string{
-					"Default",
-					"Title A–Z",
-					"Title Z–A",
-					"Size ↑",
-					"Size ↓",
-					"Book / Part",
-				}).Width(128)
-			})
-		})
-	}
-
-	// 3. Virtualized Compact Pack List (120fps even with 1,000+ packs!)
-	if len(filtered) == 0 {
-		ui.Column(c).FillWidth().Grow(1).Center().Background(t.Surface).Radius(12).Border(1, t.Border).Padding(40).Gap(10).Children(func() {
-			if len(allItems) == 0 {
-				ui.Text(c, "No Catalog Packs Loaded").FontSize(16).Bold().TextColor(t.Text)
-				ui.Text(c, "Subscribe to a catalog.json URL or local path to browse and download test packs.").FontSize(13).TextColor(t.TextMuted)
-				if ui.PrimaryButton(c.Key("empty-add-src"), "+ Add Catalog Source").Clicked() {
-					a.StoreSourcesOpen = true
-				}
-			} else {
-				ui.Text(c, "No Matching Packs").FontSize(16).Bold().TextColor(t.Text)
-				ui.Text(c, "Try clearing your search query or changing the category/status filter.").FontSize(13).TextColor(t.TextMuted)
-			}
-		})
-	} else {
-		a.StoreListState.Key = func(row int) any {
-			if row >= 0 && row < len(filtered) {
-				return filtered[row].SourceURL + "|" + filtered[row].Entry.ID
-			}
-			return row
 		}
 
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Background(t.Surface).Radius(12).Border(1, t.Border).Children(func() {
-			ui.List(c.Key("store-vlist"), &a.StoreListState, len(filtered), func(i int) {
-				a.viewStoreCompactRow(c, filtered[i], i < len(filtered)-1)
-			}).Fill()
-		})
-	}
+		// 3. Virtualized Compact Pack List (120fps even with 1,000+ packs!)
+		if len(filtered) == 0 {
+			ui.Column(c).FillWidth().Grow(1).Center().Background(t.Surface).Radius(12).Border(1, t.Border).Padding(40).Gap(10).Children(func() {
+				if len(allItems) == 0 {
+					ui.Text(c, "No Catalog Packs Loaded").FontSize(16).Bold().TextColor(t.Text)
+					ui.Text(c, "Subscribe to a catalog.json URL or local path to browse and download test packs.").FontSize(13).TextColor(t.TextMuted)
+					if ui.PrimaryButton(c.Key("empty-add-src"), "+ Add Catalog Source").Clicked() {
+						a.StoreSourcesOpen = true
+					}
+				} else {
+					ui.Text(c, "No Matching Packs").FontSize(16).Bold().TextColor(t.Text)
+					ui.Text(c, "Try clearing your search query or changing the category/status filter.").FontSize(13).TextColor(t.TextMuted)
+				}
+			})
+		} else {
+			a.StoreListState.Key = func(row int) any {
+				if row >= 0 && row < len(filtered) {
+					return filtered[row].SourceURL + "|" + filtered[row].Entry.ID
+				}
+				return row
+			}
+
+			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Background(t.Surface).Radius(12).Border(1, t.Border).Clip().Children(func() {
+				ui.List(c.Key("store-vlist"), &a.StoreListState, len(filtered), func(i int) {
+					a.viewStoreCompactRow(c, filtered[i], i < len(filtered)-1)
+				}).Fill()
+			})
+		}
+	})
 
 	if a.StoreSourcesOpen {
 		a.viewSourcesModal(c)
@@ -585,18 +581,15 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 				}
 			})
 
-			metaParts := make([]string, 0, 7)
+			metaParts := make([]string, 0, 5)
 			if entry.Book != "" {
 				metaParts = append(metaParts, entry.Book)
 			}
 			if entry.SizeBytes > 0 {
 				metaParts = append(metaParts, formatBytes(entry.SizeBytes))
 			}
-			if installed && !inst.InstalledAt.IsZero() {
-				metaParts = append(metaParts, "Downloaded "+inst.InstalledAt.Local().Format("01-02 15:04"))
-			}
 			for ti, tag := range entry.Tags {
-				if ti >= 3 {
+				if ti >= 2 {
 					break
 				}
 				metaParts = append(metaParts, tag)

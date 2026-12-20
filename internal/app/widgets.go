@@ -19,38 +19,54 @@ type segmentedTab struct {
 	Label string
 }
 
-// viewSegmentedTabs renders a modern pill-in-track tab switcher. Returns the newly clicked tab ID (or "").
+// viewSegmentedTabs renders a borderless Apple/macOS-style segmented control:
+// clearly contrasted tinted track + crisp white active pill, constant font weight (zero click jitter).
 func viewSegmentedTabs(c *ui.Context, keyPrefix, activeID string, tabs []segmentedTab, fontSize float32) string {
+	if len(tabs) == 0 {
+		return ""
+	}
 	t := c.Theme()
 	wp := workspacePalette(c)
-	var picked string
-	ui.Row(c).Padding(3).Radius(9).Background(wp.ChipBg).Gap(2).Children(func() {
-		for _, tab := range tabs {
-			active := tab.ID == activeID
-			bg := ui.RGBA(0, 0, 0, 0)
-			fg := wp.ChipFg
+	if fontSize <= 0 {
+		fontSize = 12.5
+	}
+	idx := 0
+	for i, tab := range tabs {
+		if tab.ID == activeID {
+			idx = i
+			break
+		}
+	}
+	trackBg := ui.RGBA(15, 23, 42, 0.055)
+	activeBg := ui.Hex("#ffffff")
+	activeFg := t.Text
+	if wp.IsDark {
+		trackBg = ui.RGBA(255, 255, 255, 0.07)
+		activeBg = ui.Hex("#334155")
+		activeFg = ui.Hex("#f8fafc")
+	}
+
+	parts := ui.SegmentedBase(c.Key(keyPrefix), &idx, len(tabs))
+	parts.Track.Padding(3).Radius(8).Background(trackBg).Gap(2).AlignItems(ui.Center).Children(func() {
+		for i, tab := range tabs {
+			active := i == idx
+			seg := parts.Segment(i).Padding(4, 12).Radius(6).Cursor(ui.CursorPointer)
+			fg := t.TextMuted
 			if active {
-				bg = t.Surface
+				fg = activeFg
+				seg.Background(activeBg).Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.12))
+			} else if seg.Hovered() {
 				fg = t.Text
 			}
-			el := ui.Box(c.Key(keyPrefix+"-"+tab.ID)).Padding(5, 13).Radius(6).Background(bg).Cursor(ui.CursorPointer)
-			if active {
-				el.Border(1, t.Border)
-			} else if el.Hovered() {
-				el.Background(t.SurfaceHover)
-			}
-			el.Children(func() {
-				txt := ui.Text(c, tab.Label).FontSize(fontSize).TextColor(fg)
-				if active {
-					txt.Bold()
-				}
+			seg.Children(func() {
+				ui.Text(c, tab.Label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine()
 			})
-			if el.Clicked() {
-				picked = tab.ID
-			}
 		}
 	})
-	return picked
+	if parts.Track.Changed() && idx >= 0 && idx < len(tabs) {
+		return tabs[idx].ID
+	}
+	return ""
 }
 
 // viewPlayPauseButton renders a fixed-width icon play/pause button so toggling never shifts neighbor layout.
