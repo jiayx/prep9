@@ -741,7 +741,7 @@ func (a *App) viewResults(c *ui.Context) {
 		ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 20, 0, leftPad).Background(t.Surface).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).DragWindow().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				if ui.Button(c.Key("res-back"), "← Library").Clicked() {
+				if viewBackIconButton(c, "res-back", t.Surface, wp.RowHover, t.Border, t.TextMuted) {
 					a.Audio.Close()
 					a.Screen = ScreenHome
 				}

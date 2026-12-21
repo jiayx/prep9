@@ -143,15 +143,7 @@ func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt)
 	ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 20, 0, leftPad).Background(pal.Surface).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).DragWindow().Children(func() {
 		// Left: Back button + Red IELTS mark + 2-line Candidate ID & Timer
 		ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
-			backBtn := ui.ButtonBase(c.Key("exam-back-btn")).Padding(6, 8).Radius(6).
-				Border(1, pal.Border).Background(pal.Surface).Cursor(ui.CursorPointer).Tooltip("Back to Library")
-			if backBtn.Hovered() {
-				backBtn.Background(pal.SurfaceAlt)
-			}
-			backBtn.Children(func() {
-				ui.Icon(c, svgBackArrow).Size(14, 14).TextColor(pal.TextSecondary)
-			})
-			if backBtn.Clicked() {
+			if viewBackIconButton(c, "exam-back-btn", pal.Surface, pal.SurfaceAlt, pal.Border, pal.TextSecondary) {
 				a.Audio.Close()
 				a.Screen = ScreenHome
 			}

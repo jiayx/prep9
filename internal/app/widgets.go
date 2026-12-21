@@ -78,6 +78,19 @@ func viewSegmentedTabs(c *ui.Context, keyPrefix, activeID string, tabs []segment
 	return ""
 }
 
+// viewBackIconButton renders a compact unified back-arrow icon button for Exam and Review headers.
+func viewBackIconButton(c *ui.Context, key string, bg, hoverBg, bdr, fg ui.Color) bool {
+	btn := ui.ButtonBase(c.Key(key)).Padding(6, 8).Radius(6).
+		Border(1, bdr).Background(bg).Cursor(ui.CursorPointer).Tooltip("Back to Library")
+	if btn.Hovered() {
+		btn.Background(hoverBg)
+	}
+	btn.Children(func() {
+		ui.Icon(c, svgBackArrow).Size(14, 14).TextColor(fg)
+	})
+	return btn.Clicked()
+}
+
 // viewPlayPauseButton renders a fixed-width icon play/pause button so toggling never shifts neighbor layout.
 func (a *App) viewPlayPauseButton(c *ui.Context, key string, bg, hoverBg ui.Color) {
 	showPause := a.Audio.Playing() || (a.Scrubbing && a.ScrubWasPlaying)
