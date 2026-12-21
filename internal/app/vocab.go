@@ -63,7 +63,7 @@ func (a *App) viewVocab(c *ui.Context) {
 	learningCount := totalCount - masteredCount
 
 	// Unified Home Page Shell
-	viewHomePage(c, "Vocabulary", func() {
+	a.viewHomePage(c, "Vocabulary", func() {
 		if totalCount > 0 {
 			ui.Box(c).Padding(2, 9).Radius(999).Background(wp.BlueBg).Border(1, wp.BlueBdr).Children(func() {
 				ui.Textf(c, "%d words", totalCount).FontSize(11.5).Bold().TextColor(wp.BlueFg)
@@ -88,31 +88,35 @@ func (a *App) viewVocabBody(c *ui.Context, totalCount, learningCount, masteredCo
 	wp := workspacePalette(c)
 
 	if totalCount == 0 {
-		ui.Column(c).FillWidth().Grow(1).Center().Gap(10).Background(t.Surface).Radius(12).Border(1, t.Border).Padding(48).Children(func() {
-			ui.Box(c).Padding(6, 14).Radius(999).Background(wp.BlueBg).Border(1, wp.BlueBdr).Children(func() {
-				ui.Text(c, "+ Vocab").FontSize(13).Bold().TextColor(wp.BlueFg)
+		ui.Box(c).FillWidth().Grow(1).Padding(18, 24, 24, 24).Children(func() {
+			ui.Column(c).Fill().Center().Gap(10).Background(t.Surface).Radius(12).Border(1, t.Border).Padding(48).Children(func() {
+				ui.Box(c).Padding(6, 14).Radius(999).Background(wp.BlueBg).Border(1, wp.BlueBdr).Children(func() {
+					ui.Text(c, "+ Vocab").FontSize(13).Bold().TextColor(wp.BlueFg)
+				})
+				ui.Text(c, "Your Vocabulary Notebook is Empty").FontSize(18).Bold().TextColor(t.Text)
+				ui.Text(c, "Highlight any unfamiliar word or phrase during a Reading test and click “+ Vocab” to save it with its original sentence.").FontSize(13).TextColor(t.TextMuted)
 			})
-			ui.Text(c, "Your Vocabulary Notebook is Empty").FontSize(18).Bold().TextColor(t.Text)
-			ui.Text(c, "Highlight any unfamiliar word or phrase during a Reading test and click “+ Vocab” to save it with its original sentence.").FontSize(13).TextColor(t.TextMuted)
 		})
 		return
 	}
 
 	// Mastery Progress Banner
 	masteryPct := float64(masteredCount) / float64(totalCount)
-	ui.Row(c).FillWidth().Padding(10, 16).Radius(10).Background(t.Surface).Border(1, t.Border).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(16).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-			ui.Box(c).Padding(3, 10).Radius(999).Background(wp.AmberBg).Border(1, wp.AmberBdr).Children(func() {
-				ui.Textf(c, "Learning · %d", learningCount).FontSize(11.5).Bold().TextColor(wp.AmberFg)
+	ui.Box(c).FillWidth().Padding(16, 24, 12, 24).Children(func() {
+		ui.Row(c).FillWidth().Padding(10, 16).Radius(10).Background(t.Surface).Border(1, t.Border).
+			AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(16).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+				ui.Box(c).Padding(3, 10).Radius(999).Background(wp.AmberBg).Border(1, wp.AmberBdr).Children(func() {
+					ui.Textf(c, "Learning · %d", learningCount).FontSize(11.5).Bold().TextColor(wp.AmberFg)
+				})
+				ui.Box(c).Padding(3, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
+					ui.Textf(c, "Mastered · %d", masteredCount).FontSize(11.5).Bold().TextColor(wp.GreenFg)
+				})
 			})
-			ui.Box(c).Padding(3, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
-				ui.Textf(c, "Mastered · %d", masteredCount).FontSize(11.5).Bold().TextColor(wp.GreenFg)
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Progress(c, masteryPct).Grow(1)
+				ui.Textf(c, "%.0f%% mastered", masteryPct*100).FontSize(12).Bold().TextColor(wp.GreenFg).Shrink(0)
 			})
-		})
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Progress(c, masteryPct).Grow(1)
-			ui.Textf(c, "%.0f%% mastered", masteryPct*100).FontSize(12).Bold().TextColor(wp.GreenFg).Shrink(0)
 		})
 	})
 
@@ -133,20 +137,22 @@ func (a *App) viewVocabBody(c *ui.Context, totalCount, learningCount, masteredCo
 	}
 
 	if len(matched) == 0 {
-		ui.Column(c).FillWidth().Grow(1).Center().Padding(36).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(8).Children(func() {
-			ui.Text(c, "No Matching Words").FontSize(15).Bold().TextColor(t.Text)
-			ui.Text(c, "Try clearing your search or switching the filter tab.").FontSize(12.5).TextColor(t.TextMuted)
-			if ui.Button(c.Key("voc-clr-flt"), "Show All Words").Clicked() {
-				a.VocabSearch = ""
-				a.VocabFilter = "all"
-			}
+		ui.Box(c).FillWidth().Grow(1).Padding(2, 24, 24, 24).Children(func() {
+			ui.Column(c).Fill().Center().Padding(36).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(8).Children(func() {
+				ui.Text(c, "No Matching Words").FontSize(15).Bold().TextColor(t.Text)
+				ui.Text(c, "Try clearing your search or switching the filter tab.").FontSize(12.5).TextColor(t.TextMuted)
+				if ui.Button(c.Key("voc-clr-flt"), "Show All Words").Clicked() {
+					a.VocabSearch = ""
+					a.VocabFilter = "all"
+				}
+			})
 		})
 		return
 	}
 
 	var deleteID string
 	ui.Scroll(c.Key("voc-scroll")).TrackScroll(&a.VocabScroll).FillWidth().Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Padding(0, 0, 20, 0).Children(func() {
+		ui.Column(c).FillWidth().Gap(10).Padding(2, 24, 28, 24).Children(func() {
 			for _, item := range matched {
 				wordColor := wp.BlueFg
 				statusBg, statusFg, statusBdr, statusLbl := wp.AmberBg, wp.AmberFg, wp.AmberBdr, "Learning"

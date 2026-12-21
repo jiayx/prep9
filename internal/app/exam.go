@@ -103,6 +103,9 @@ func (a *App) viewExam(c *ui.Context) {
 
 	a.viewAnnotationPopovers(c, pal, att)
 	a.viewHeadingDragGhost(c, pal)
+	if a.LightboxImageURL != "" {
+		a.viewImageLightbox(c)
+	}
 }
 
 func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt) {
@@ -138,8 +141,20 @@ func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt)
 	hdrH := max(bar.Height+12, 56)
 
 	ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 20, 0, leftPad).Background(pal.Surface).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).DragWindow().Children(func() {
-		// Left: Red IELTS mark + 2-line Candidate ID & Timer
-		ui.Row(c).AlignItems(ui.Center).Gap(18).Children(func() {
+		// Left: Back button + Red IELTS mark + 2-line Candidate ID & Timer
+		ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
+			backBtn := ui.ButtonBase(c.Key("exam-back-btn")).Padding(6, 8).Radius(6).
+				Border(1, pal.Border).Background(pal.Surface).Cursor(ui.CursorPointer).Tooltip("Back to Library")
+			if backBtn.Hovered() {
+				backBtn.Background(pal.SurfaceAlt)
+			}
+			backBtn.Children(func() {
+				ui.Icon(c, svgBackArrow).Size(14, 14).TextColor(pal.TextSecondary)
+			})
+			if backBtn.Clicked() {
+				a.Audio.Close()
+				a.Screen = ScreenHome
+			}
 			if ui.Text(c.Key("brand-back"), "IELTS").FontSize(24).Bold().TextColor(pal.BrandRed).Cursor(ui.CursorPointer).Clicked() {
 				a.Audio.Close()
 				a.Screen = ScreenHome
@@ -221,6 +236,18 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 		return
 	}
 
+	if a.LightboxImageURL == "" {
+		if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
+			a.Audio.Toggle()
+		}
+		if c.Shortcut(0, ui.KeyLeft) {
+			a.Audio.Seek(a.Audio.Position() - 5*time.Second)
+		}
+		if c.Shortcut(0, ui.KeyRight) {
+			a.Audio.Seek(a.Audio.Position() + 5*time.Second)
+		}
+	}
+
 	// Merged Official Part Banner + Compact Inline Audio Player
 	ui.Box(c).FillWidth().Padding(10, 16, 0, 16).Shrink(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(10, 16).Background(pal.PartBannerBg).Border(1, pal.PartBannerBdr).Radius(4).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
@@ -245,11 +272,11 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 
 				a.viewAudioScrubSlider(c, "l-seek", 150, pal.TextSecondary, pal.TextSecondary, false)
 				a.viewSpeedButton(c, "l-spd")
-				if ui.Button(c.Key("l-back5"), "-5s").Clicked() {
+				if ui.Button(c.Key("l-back5"), "-5s").Tooltip("Back 5s (←)").Clicked() {
 					a.Audio.Seek(pos - 5*time.Second)
 				}
 				a.viewPlayPauseButton(c, "l-play", pal.ActiveBlue, ui.Hex("#1d4ed8"))
-				if ui.Button(c.Key("l-fwd5"), "+5s").Clicked() {
+				if ui.Button(c.Key("l-fwd5"), "+5s").Tooltip("Forward 5s (→)").Clicked() {
 					a.Audio.Seek(pos + 5*time.Second)
 				}
 			})
@@ -375,10 +402,14 @@ func collectImageURLs(single string, multi []string) []string {
 }
 
 // viewPackImage renders a pack diagram/chart/map at its natural aspect ratio across the
-// target column width (never crushing tall or dual-map images to an arbitrary tiny height).
+// target column width and opens a fullscreen zoom lightbox when clicked.
 func (a *App) viewPackImage(c *ui.Context, pal ExamPalette, imgURL string, colW float32) {
 	img := a.loadPackImage(a.ActiveTest.ID, imgURL)
-	ui.Column(c).FillWidth().Padding(8).Background(ui.Hex("#ffffff")).Border(1, pal.Border).Radius(4).Children(func() {
+	box := ui.Column(c.Key("pimg-"+imgURL)).FillWidth().Padding(8).Background(ui.Hex("#ffffff")).Border(1, pal.Border).Radius(4).Gap(4)
+	if img != nil {
+		box.Cursor(ui.CursorPointer)
+	}
+	box.Children(func() {
 		if img == nil {
 			ui.Text(c, "Diagram: "+imgURL).FontSize(12).TextColor(pal.TextMuted)
 			return
@@ -394,6 +425,71 @@ func (a *App) viewPackImage(c *ui.Context, pal ExamPalette, imgURL string, colW 
 			}
 		}
 		ui.Image(c, img).FillWidth().Height(h).Fit(ui.Contain)
+		hintColor := ui.Hex("#94a3b8")
+		if box.Hovered() {
+			hintColor = ui.Hex("#2563eb")
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+			ui.Text(c, "Click to zoom ⤢").FontSize(11).TextColor(hintColor)
+		})
+	})
+	if img != nil && box.Clicked() {
+		a.LightboxImageURL = imgURL
+	}
+}
+
+func (a *App) viewImageLightbox(c *ui.Context) {
+	if a.ActiveTest == nil || a.LightboxImageURL == "" {
+		return
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.LightboxImageURL = ""
+		return
+	}
+	img := a.loadPackImage(a.ActiveTest.ID, a.LightboxImageURL)
+	if img == nil {
+		a.LightboxImageURL = ""
+		return
+	}
+	winW, winH := c.Size()
+	if winW < 400 {
+		winW = 1200
+	}
+	if winH < 300 {
+		winH = 800
+	}
+	maxW := winW * 0.90
+	maxH := winH * 0.86
+	iw, ih := ui.ImageSize(img)
+	dispW, dispH := maxW-32, maxH-64
+	if iw > 0 && ih > 0 {
+		scale := min((maxW-32)/iw, (maxH-64)/ih)
+		if scale > 1.8 {
+			scale = 1.8
+		}
+		dispW = iw * scale
+		dispH = ih * scale
+	}
+
+	ui.Overlay(c, func() {
+		backdrop := ui.Box(c.Key("img-lb-bg")).Fill().Background(ui.RGBA(15, 23, 42, 0.72)).Center()
+		backdrop.Children(func() {
+			sheet := ui.Column(c.Key("img-lb-sheet")).
+				Padding(14, 16, 16, 16).Radius(12).Background(ui.Hex("#ffffff")).
+				Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.35)).Gap(10)
+			sheet.Children(func() {
+				ui.Row(c).Width(dispW).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, "Diagram Zoom  ·  Press Esc or click outside to close").FontSize(12).TextColor(ui.Hex("#64748b"))
+					if ui.Button(c.Key("img-lb-close"), "Close ×").Clicked() {
+						a.LightboxImageURL = ""
+					}
+				})
+				ui.Image(c, img).Width(dispW).Height(dispH).Fit(ui.Contain)
+			})
+			if backdrop.Clicked() && !sheet.Hovered() {
+				a.LightboxImageURL = ""
+			}
+		})
 	})
 }
 
@@ -534,7 +630,7 @@ func (a *App) viewQuestionGroup(
 
 		renderQuestions := func() {
 			if len(g.NotesBlocks) > 0 {
-				ui.Column(c).Padding(14, 16).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(10).Children(func() {
+				ui.Column(c).FillWidth().Padding(14, 16).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(10).Children(func() {
 					for bi, blk := range g.NotesBlocks {
 						if blk.Heading != "" {
 							a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-nh-%d", g.ID, bi), blk.Heading, true, answers, att)
@@ -548,7 +644,7 @@ func (a *App) viewQuestionGroup(
 			}
 
 			if g.TableData != nil {
-				ui.Column(c).Border(1, pal.Border).Radius(4).Children(func() {
+				ui.Column(c).FillWidth().Border(1, pal.Border).Radius(4).Children(func() {
 					ui.Row(c).Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).Gap(12).Children(func() {
 						for _, h := range g.TableData.Headers {
 							ui.Text(c, h).FontSize(fs - 1).Bold().TextColor(pal.Text).Grow(1)
@@ -673,6 +769,134 @@ func (a *App) viewQuestionGroup(
 	})
 }
 
+// parseBlankTemplate replaces each {{N}} placeholder with a single U+FFFC inline-object rune,
+// returning the flattened text, ordered question numbers, and a set of object rune indices.
+func parseBlankTemplate(tmpl string) (flatText string, qNums []int, blankRunes map[int]int) {
+	parts := blankTokenRe.Split(tmpl, -1)
+	matches := blankTokenRe.FindAllString(tmpl, -1)
+	var b strings.Builder
+	runePos := 0
+	for i, seg := range parts {
+		if seg != "" {
+			b.WriteString(seg)
+			runePos += len([]rune(seg))
+		}
+		if i < len(matches) {
+			tok := matches[i]
+			qNum, _ := strconv.Atoi(tok[2 : len(tok)-2])
+			if blankRunes == nil {
+				blankRunes = make(map[int]int, len(matches))
+			}
+			blankRunes[runePos] = qNum
+			qNums = append(qNums, qNum)
+			b.WriteRune('\uFFFC')
+			runePos++
+		}
+	}
+	return b.String(), qNums, blankRunes
+}
+
+// buildInlineBlankSpans splits flatText at annotation, live-selection, and inline-object (\uFFFC)
+// boundaries so prose and inline input placeholders flow inside a single RichText paragraph.
+func buildInlineBlankSpans(
+	flatText string,
+	blankRunes map[int]int,
+	fs float32,
+	fg ui.Color,
+	weight int,
+	objW, objH, objD float32,
+	pal ExamPalette,
+	local []state.Annotation,
+	hasLiveSel bool,
+	liveS, liveE int,
+	selBg ui.Color,
+) []ui.Span {
+	runes := []rune(flatText)
+	nRunes := len(runes)
+	if len(blankRunes) == 0 && len(local) == 0 && !hasLiveSel {
+		return []ui.Span{{Text: flatText, Size: fs, Color: fg, Weight: weight}}
+	}
+
+	ptSet := map[int]struct{}{0: {}, nRunes: {}}
+	for rIdx := range blankRunes {
+		if rIdx >= 0 && rIdx < nRunes {
+			ptSet[rIdx] = struct{}{}
+			ptSet[rIdx+1] = struct{}{}
+		}
+	}
+	for _, ann := range local {
+		s := max(0, min(ann.StartOffset, nRunes))
+		e := max(s, min(ann.EndOffset, nRunes))
+		ptSet[s] = struct{}{}
+		ptSet[e] = struct{}{}
+	}
+	if hasLiveSel {
+		ptSet[max(0, min(liveS, nRunes))] = struct{}{}
+		ptSet[max(0, min(liveE, nRunes))] = struct{}{}
+	}
+
+	pts := make([]int, 0, len(ptSet))
+	for p := range ptSet {
+		pts = append(pts, p)
+	}
+	sort.Ints(pts)
+
+	spans := make([]ui.Span, 0, len(pts))
+	for i := 0; i < len(pts)-1; i++ {
+		s, e := pts[i], pts[i+1]
+		if e <= s {
+			continue
+		}
+		if e == s+1 {
+			if _, isBlank := blankRunes[s]; isBlank {
+				spans = append(spans, ui.Span{
+					Text:          "\uFFFC",
+					Size:          fs,
+					ObjectWidth:   objW,
+					ObjectHeight:  objH,
+					ObjectDescent: objD,
+				})
+				continue
+			}
+		}
+
+		inSel := hasLiveSel && s >= liveS && e <= liveE
+		hasNote := false
+		count := 0
+		for _, ann := range local {
+			if ann.StartOffset <= s && ann.EndOffset >= e {
+				count++
+				if ann.Note != nil {
+					hasNote = true
+				}
+			}
+		}
+		sp := ui.Span{Text: string(runes[s:e]), Size: fs, Color: fg, Weight: weight}
+		if inSel {
+			sp.Background = selBg
+			sp.Radius = 2
+			sp.PaddingY = 0.5
+		} else if count > 1 {
+			sp.Background = pal.OverlapBg
+			sp.Color = pal.OverlapFg
+			sp.Radius = 2
+			sp.PaddingY = 0.5
+		} else if count == 1 && hasNote {
+			sp.Background = pal.NoteBg
+			sp.Color = pal.NoteFg
+			sp.Radius = 2
+			sp.PaddingY = 0.5
+		} else if count == 1 {
+			sp.Background = pal.HighlightBg
+			sp.Color = pal.HighlightFg
+			sp.Radius = 2
+			sp.PaddingY = 0.5
+		}
+		spans = append(spans, sp)
+	}
+	return spans
+}
+
 func (a *App) viewRichBlankLine(
 	c *ui.Context,
 	pal ExamPalette,
@@ -682,28 +906,75 @@ func (a *App) viewRichBlankLine(
 	answers map[int]string,
 	att *state.Attempt,
 ) {
-	parts := blankTokenRe.Split(tmpl, -1)
-	matches := blankTokenRe.FindAllString(tmpl, -1)
+	if !blankTokenRe.MatchString(tmpl) {
+		a.viewAnnotatableBlock(c, pal, fs, pal.Text, bold, keyPrefix+"-s0", tmpl, att)
+		return
+	}
 
-	ui.Row(c.Key(keyPrefix)).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
-		for i, seg := range parts {
-			if seg != "" {
-				a.viewAnnotatableInline(c, pal, fs, bold, fmt.Sprintf("%s-s%d", keyPrefix, i), seg, att)
+	flatText, qNums, blankRunes := parseBlankTemplate(tmpl)
+	runes := []rune(flatText)
+	weight := 0
+	if bold {
+		weight = 700
+	}
+
+	const hPad = float32(4)
+	const blankLineH = float32(2.05)
+
+	box := ui.Box(c.Key(keyPrefix)).FillWidth()
+	curW := box.Bounds().W
+	inputW := max(float32(126), fs*8.4)
+	if curW > 0 && curW < inputW+2*hPad {
+		inputW = max(float32(72), curW-2*hPad)
+	}
+	inputH := float32(int(fs*1.25 + 10))
+	objW := inputW + 2*hPad
+	objD := (inputH - fs*0.72) / 2
+	objH := inputH - objD
+
+	local, hasLiveSel, liveS, liveE, selBg := a.collectAnnotatableState(keyPrefix, len(runes), att)
+	spans := buildInlineBlankSpans(flatText, blankRunes, fs, pal.Text, weight, objW, objH, objD, pal, local, hasLiveSel, liveS, liveE, selBg)
+
+	box.Children(func() {
+		rt := ui.RichText(c.Key("rt-"+keyPrefix), spans...).
+			FontSize(fs).LineHeight(blankLineH).FillWidth().
+			Selectable().SelectionColor(ui.RGBA(0, 0, 0, 0))
+		a.wireAnnotatableElement(c, rt, spans, runes, local, fs, weight, blankLineH, keyPrefix, att, nil)
+
+		rtB := rt.Bounds()
+		if rtB.W <= 0 {
+			c.AnimationFrame()
+			return
+		}
+		lastW := ui.Local(box, "lastW", func() float32 { return 0 })
+		if diff := *lastW - rtB.W; diff > 0.5 || diff < -0.5 {
+			*lastW = rtB.W
+			c.AnimationFrame()
+		}
+
+		layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: blankLineH}, rtB.W)
+		scaleY := float32(1)
+		if _, lh := layout.Size(); lh > 0 && rtB.H > 0 {
+			scaleY = rtB.H / lh
+		}
+		objs := layout.Objects()
+		for i, qNum := range qNums {
+			if i >= len(objs) {
+				break
 			}
-			if i < len(matches) {
-				tok := matches[i]
-				qNum, _ := strconv.Atoi(tok[2 : len(tok)-2])
-				val := answers[qNum]
-				inp := ui.TextInput(c.Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)), &val).
-					Placeholder(strconv.Itoa(qNum)).Width(130)
-				if inp.Changed() {
-					answers[qNum] = val
-					a.ActiveQuestion = qNum
-					a.saveAttempt(att)
-				}
-				if inp.Clicked() {
-					a.ActiveQuestion = qNum
-				}
+			r := objs[i].Rect
+			val := answers[qNum]
+			inp := ui.TextInput(c.Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)), &val).
+				Placeholder(strconv.Itoa(qNum)).FontSize(fs-0.5).Padding(2, 8).
+				Absolute().Left(r.X + hPad).Top(r.Y * scaleY).
+				Width(max(float32(40), r.W-2*hPad)).Height(r.H * scaleY)
+			if inp.Changed() {
+				answers[qNum] = val
+				a.ActiveQuestion = qNum
+				a.saveAttempt(att)
+			}
+			if inp.Clicked() {
+				a.ActiveQuestion = qNum
 			}
 		}
 	})
@@ -736,7 +1007,9 @@ func (a *App) viewSingleQuestion(
 			}
 
 			if q.Type == "fill" && blankPlaceholderRe.MatchString(q.Prompt) {
-				a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
+				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+					a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
+				})
 			} else {
 				a.viewAnnotatableTextStyled(c, pal, fs, pal.Text, false, fmt.Sprintf("%s-qp-%d", prefix, q.Number), q.Prompt, att)
 			}

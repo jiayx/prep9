@@ -89,11 +89,11 @@ func (a *App) viewOverview(c *ui.Context) {
 	}
 
 	// Unified Home Page Shell
-	viewHomePage(c, "Learning Overview", nil, func() {
+	a.viewHomePage(c, "Learning Overview", nil, func() {
 		ui.Text(c, "Practice statistics, weak question-type radar & history").FontSize(12).TextColor(t.TextMuted)
 	}, func() {
 		ui.Scroll(c.Key("ov-scroll")).TrackScroll(&a.OverviewScroll).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(16).Padding(0, 0, 20, 0).Children(func() {
+			ui.Column(c).FillWidth().Gap(16).Padding(18, 24, 28, 24).Children(func() {
 				// 1. 4 Stat Cards (Listening & Reading accuracy split)
 				purpleFg := ui.Hex("#7c3aed")
 				if wp.IsDark {
@@ -122,42 +122,87 @@ func (a *App) viewOverview(c *ui.Context) {
 
 				// 2. Heatmap + Weak Question-Type Breakdown side-by-side
 				ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
-					// 12-week Heatmap
+					// 22-week Heatmap
 					ui.Column(c).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(10).Children(func() {
+						const heatmapWeeks = 22
 						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "Practice Activity (Last 12 Weeks)").FontSize(14).Bold().TextColor(t.Text)
+							ui.Text(c, "Practice Activity (Last 22 Weeks)").FontSize(14).Bold().TextColor(t.Text)
 							ui.Textf(c, "%d active days", len(dayCounts)).FontSize(11.5).TextColor(t.TextMuted)
 						})
 						now := time.Now()
-						start := now.AddDate(0, 0, -83)
-						ui.Row(c).Gap(4).Children(func() {
-							for w := 0; w < 12; w++ {
-								ui.Column(c).Gap(4).Children(func() {
-									for d := 0; d < 7; d++ {
-										dt := start.AddDate(0, 0, w*7+d)
-										cnt := dayCounts[dt.Format("2006-01-02")]
-										cellBg := t.SurfaceHover
-										if wp.IsDark {
-											if cnt >= 3 {
-												cellBg = ui.Hex("#4ade80")
-											} else if cnt == 2 {
-												cellBg = ui.Hex("#16a34a")
-											} else if cnt == 1 {
-												cellBg = ui.Hex("#14532d")
-											}
-										} else {
-											if cnt >= 3 {
-												cellBg = ui.Hex("#15803d")
-											} else if cnt == 2 {
-												cellBg = ui.Hex("#22c55e")
-											} else if cnt == 1 {
-												cellBg = ui.Hex("#86efac")
-											}
-										}
-										ui.Box(c).Width(14).Height(14).Radius(3).Background(cellBg)
-									}
-								})
+						today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+						todayDow := (int(today.Weekday()) + 6) % 7 // Mon=0..Sun=6
+						start := today.AddDate(0, 0, -(heatmapWeeks-1)*7-todayDow)
+
+						heatmapColor := func(cnt int) ui.Color {
+							if wp.IsDark {
+								if cnt >= 3 {
+									return ui.Hex("#4ade80")
+								} else if cnt == 2 {
+									return ui.Hex("#16a34a")
+								} else if cnt == 1 {
+									return ui.Hex("#14532d")
+								}
+								return t.SurfaceHover
 							}
+							if cnt >= 3 {
+								return ui.Hex("#15803d")
+							} else if cnt == 2 {
+								return ui.Hex("#22c55e")
+							} else if cnt == 1 {
+								return ui.Hex("#86efac")
+							}
+							return t.SurfaceHover
+						}
+
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
+							// Weekday row labels (Mon / Wed / Fri)
+							ui.Column(c).Width(26).Shrink(0).Gap(3).Children(func() {
+								labels := [7]string{"Mon", "", "Wed", "", "Fri", "", ""}
+								for _, lbl := range labels {
+									ui.Row(c).Height(13).AlignItems(ui.Center).Children(func() {
+										if lbl != "" {
+											ui.Text(c, lbl).FontSize(10).TextColor(t.TextMuted)
+										}
+									})
+								}
+							})
+
+							ui.Row(c).Gap(3).Children(func() {
+								for w := 0; w < heatmapWeeks; w++ {
+									ui.Column(c).Gap(3).Children(func() {
+										for d := 0; d < 7; d++ {
+											dt := start.AddDate(0, 0, w*7+d)
+											if dt.After(today) {
+												ui.Box(c).Width(13).Height(13)
+												continue
+											}
+											cnt := dayCounts[dt.Format("2006-01-02")]
+											cellBg := heatmapColor(cnt)
+											dateStr := dt.Format("Mon, Jan 2, 2006")
+											tip := fmt.Sprintf("%s · No sessions", dateStr)
+											if cnt == 1 {
+												tip = fmt.Sprintf("%s · 1 session", dateStr)
+											} else if cnt > 1 {
+												tip = fmt.Sprintf("%s · %d sessions", dateStr, cnt)
+											}
+											ui.Box(c.Key(fmt.Sprintf("hm-%d-%d", w, d))).Width(13).Height(13).Radius(3).Background(cellBg).Tooltip(tip)
+										}
+									})
+								}
+							})
+						})
+
+						// Date range & Less -> More legend
+						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+							ui.Textf(c, "%s – Today", start.Format("Jan 2")).FontSize(11).TextColor(t.TextMuted)
+							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+								ui.Text(c, "Less").FontSize(10.5).TextColor(t.TextMuted).Padding(0, 2, 0, 0)
+								for _, lvl := range []int{0, 1, 2, 3} {
+									ui.Box(c).Width(10).Height(10).Radius(2).Background(heatmapColor(lvl))
+								}
+								ui.Text(c, "More").FontSize(10.5).TextColor(t.TextMuted).Padding(0, 0, 0, 2)
+							})
 						})
 					})
 
@@ -219,9 +264,10 @@ func (a *App) viewOverview(c *ui.Context) {
 					})
 				})
 
-				// 3. Recent Practice History
-				ui.Column(c).FillWidth().Padding(16, 18).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(12).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
+				// 3. Recent Practice History (flat rows inside a single card container)
+				ui.Column(c).FillWidth().Radius(12).Background(t.Surface).Border(1, t.Border).Clip().Children(func() {
+					ui.Row(c).FillWidth().Padding(14, 18).BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider).
+						Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
 						ui.Text(c, "Practice History").FontSize(15).Bold().TextColor(t.Text)
 						if picked := viewSegmentedTabs(c, "ov-flt", a.OverviewFilter, []segmentedTab{
 							{ID: "all", Label: "All"},
@@ -232,20 +278,35 @@ func (a *App) viewOverview(c *ui.Context) {
 						}
 					})
 
-					var deleteID string
-					shown := 0
+					var filteredHist []state.PracticeRecord
 					for _, rec := range hist {
 						if a.OverviewFilter != "all" && rec.Section != a.OverviewFilter {
 							continue
 						}
-						shown++
-						r := rec
+						filteredHist = append(filteredHist, rec)
+					}
+
+					var deleteID string
+					for i, r := range filteredHist {
 						pct := 0
 						if r.Total > 0 {
 							pct = int(math.Round(float64(r.RawScore) * 100 / float64(r.Total)))
 						}
-						ui.Row(c.Key("hrec-"+r.ID)).FillWidth().Padding(10, 12).Radius(8).Background(t.Background).Border(1, t.Border).
-							AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+						installed := a.IsInstalled(r.TestID)
+						row := ui.Row(c.Key("hrec-"+r.ID)).FillWidth().Padding(11, 18).
+							AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12)
+						if i < len(filteredHist)-1 {
+							row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+						}
+						if installed {
+							row.Cursor(ui.CursorPointer)
+						}
+						if row.Hovered() {
+							row.Background(wp.RowHover)
+						}
+
+						delClicked := false
+						row.Children(func() {
 							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 									ui.Text(c, r.Title).FontSize(13.5).Bold().TextColor(t.Text)
@@ -272,16 +333,18 @@ func (a *App) viewOverview(c *ui.Context) {
 										ui.Textf(c, "%d/%d · %d%%", r.RawScore, r.Total, pct).FontSize(11.5).Bold().TextColor(scoreFg)
 									})
 								}
-								if a.IsInstalled(r.TestID) {
-									if ui.Button(c.Key("hrev-"+r.ID), "Review").Clicked() {
-										a.OpenResults(r.TestID, r.Section)
-									}
+								if installed {
+									ui.Text(c, "Review ›").FontSize(12.5).FontWeight(500).TextColor(wp.BlueFg)
 								}
-								if ui.Button(c.Key("hdel-"+r.ID), "×").Clicked() {
+								if ui.Button(c.Key("hdel-"+r.ID), "×").Tooltip("Delete record").Clicked() {
+									delClicked = true
 									deleteID = r.ID
 								}
 							})
 						})
+						if row.Clicked() && !delClicked && installed {
+							a.OpenResults(r.TestID, r.Section)
+						}
 					}
 					if deleteID != "" {
 						next := make([]state.PracticeRecord, 0, len(a.State.History))
@@ -293,8 +356,9 @@ func (a *App) viewOverview(c *ui.Context) {
 						a.State.History = next
 						_ = a.State.Save()
 					}
-					if shown == 0 {
-						ui.Text(c, "No practice records yet. Complete and submit any test to track your progress here.").FontSize(12.5).TextColor(t.TextMuted)
+					if len(filteredHist) == 0 {
+						ui.Text(c, "No practice records yet. Complete and submit any test to track your progress here.").
+							FontSize(12.5).TextColor(t.TextMuted).Padding(16, 18)
 					}
 				})
 			})

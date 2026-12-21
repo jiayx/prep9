@@ -15,11 +15,11 @@ func (a *App) viewSettings(c *ui.Context) {
 		totalBytes += p.SizeOnDisk
 	}
 
-	viewHomePage(c, "Settings", nil, func() {
+	a.viewHomePage(c, "Settings", nil, func() {
 		ui.Text(c, "Appearance, local storage & backup").FontSize(12).TextColor(t.TextMuted)
 	}, func() {
 		ui.Scroll(c.Key("set-scroll")).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 20, 0).Children(func() {
+			ui.Column(c).FillWidth().Gap(14).Padding(18, 24, 28, 24).Children(func() {
 				// 1. Appearance
 				ui.Column(c).FillWidth().Padding(18, 22).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(12).Children(func() {
 					ui.Text(c, "Appearance").FontSize(15).Bold().TextColor(t.Text)

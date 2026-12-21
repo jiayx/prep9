@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -294,10 +293,6 @@ func (a *App) viewAnnotatableBlock(c *ui.Context, pal ExamPalette, fs float32, f
 	a.viewAnnotatableCore(c, pal, fs, fg, bold, "block", containerID, text, att, nil)
 }
 
-func (a *App) viewAnnotatableInline(c *ui.Context, pal ExamPalette, fs float32, bold bool, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(c, pal, fs, pal.Text, bold, "inline", containerID, text, att, nil)
-}
-
 func (a *App) viewAnnotatableTextStyled(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, containerID, text string, att *state.Attempt) {
 	a.viewAnnotatableCore(c, pal, fs, fg, bold, "grow", containerID, text, att, nil)
 }
@@ -317,9 +312,12 @@ func runeOffsetToUTF16(runes []rune, runeIdx int) int {
 	return u
 }
 
-func selectionBounds(c *ui.Context, spans []ui.Span, runes []rune, s, e int, fs float32, weight int, b ui.Rect) (centerX, topY, bottomY float32) {
+func selectionBounds(c *ui.Context, spans []ui.Span, runes []rune, s, e int, fs float32, weight int, lineHeight float32, b ui.Rect) (centerX, topY, bottomY float32) {
+	if lineHeight <= 0 {
+		lineHeight = 1.8
+	}
 	if b.W > 0 && e > s {
-		layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: 1.8}, b.W)
+		layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: lineHeight}, b.W)
 		scaleY := float32(1)
 		if _, lh := layout.Size(); lh > 0 && b.H > 0 {
 			scaleY = b.H / lh
@@ -338,11 +336,7 @@ func selectionBounds(c *ui.Context, spans []ui.Span, runes []rune, s, e int, fs 
 	return b.X + b.W/2, b.Y, b.Y + b.H
 }
 
-func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, layoutMode, containerID, text string, att *state.Attempt, onPlainClick func()) {
-	runes := []rune(text)
-	nRunes := len(runes)
-
-	var local []state.Annotation
+func (a *App) collectAnnotatableState(containerID string, nRunes int, att *state.Attempt) (local []state.Annotation, hasLiveSel bool, liveS, liveE int, selBg ui.Color) {
 	if att != nil {
 		for _, ann := range att.Annotations {
 			if ann.ContainerID == containerID {
@@ -350,14 +344,6 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 			}
 		}
 	}
-
-	weight := 0
-	if bold {
-		weight = 700
-	}
-
-	hasLiveSel := false
-	liveS, liveE := 0, 0
 	if a.AnnUI.Pending != nil && a.AnnUI.Pending.ContainerID == containerID && a.AnnUI.Pending.End > a.AnnUI.Pending.Start {
 		hasLiveSel = true
 		liveS = max(0, min(a.AnnUI.Pending.Start, nRunes))
@@ -370,71 +356,23 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	if liveE <= liveS {
 		hasLiveSel = false
 	}
-	selBg := ui.RGBA(59, 130, 246, 0.28)
+	selBg = ui.RGBA(59, 130, 246, 0.28)
 	if a.State.Settings.Contrast != state.ContrastStandard {
 		selBg = ui.RGBA(96, 165, 250, 0.42)
 	}
+	return local, hasLiveSel, liveS, liveE, selBg
+}
 
-	var spans []ui.Span
-	if len(local) == 0 && !hasLiveSel {
-		spans = []ui.Span{{Text: text, Size: fs, Color: fg, Weight: weight}}
-	} else {
-		ptSet := map[int]struct{}{0: {}, nRunes: {}}
-		for _, ann := range local {
-			s := max(0, min(ann.StartOffset, nRunes))
-			e := max(s, min(ann.EndOffset, nRunes))
-			ptSet[s] = struct{}{}
-			ptSet[e] = struct{}{}
-		}
-		if hasLiveSel {
-			ptSet[liveS] = struct{}{}
-			ptSet[liveE] = struct{}{}
-		}
-		pts := make([]int, 0, len(ptSet))
-		for p := range ptSet {
-			pts = append(pts, p)
-		}
-		sort.Ints(pts)
-		for i := 0; i < len(pts)-1; i++ {
-			s, e := pts[i], pts[i+1]
-			if e <= s {
-				continue
-			}
-			inSel := hasLiveSel && s >= liveS && e <= liveE
-			hasNote := false
-			count := 0
-			for _, ann := range local {
-				if ann.StartOffset <= s && ann.EndOffset >= e {
-					count++
-					if ann.Note != nil {
-						hasNote = true
-					}
-				}
-			}
-			sp := ui.Span{Text: string(runes[s:e]), Size: fs, Color: fg, Weight: weight}
-			if inSel {
-				sp.Background = selBg
-				sp.Radius = 2
-				sp.PaddingY = 0.5
-			} else if count > 1 {
-				sp.Background = pal.OverlapBg
-				sp.Color = pal.OverlapFg
-				sp.Radius = 2
-				sp.PaddingY = 0.5
-			} else if count == 1 && hasNote {
-				sp.Background = pal.NoteBg
-				sp.Color = pal.NoteFg
-				sp.Radius = 2
-				sp.PaddingY = 0.5
-			} else if count == 1 {
-				sp.Background = pal.HighlightBg
-				sp.Color = pal.HighlightFg
-				sp.Radius = 2
-				sp.PaddingY = 0.5
-			}
-			spans = append(spans, sp)
-		}
+func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, layoutMode, containerID, text string, att *state.Attempt, onPlainClick func()) {
+	runes := []rune(text)
+	nRunes := len(runes)
+	weight := 0
+	if bold {
+		weight = 700
 	}
+
+	local, hasLiveSel, liveS, liveE, selBg := a.collectAnnotatableState(containerID, nRunes, att)
+	spans := buildInlineBlankSpans(text, nil, fs, fg, weight, 0, 0, 0, pal, local, hasLiveSel, liveS, liveE, selBg)
 
 	el := ui.RichText(c.Key("rt-"+containerID), spans...).FontSize(fs).LineHeight(1.8).Selectable().SelectionColor(ui.RGBA(0, 0, 0, 0))
 	switch layoutMode {
@@ -443,6 +381,15 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	case "block":
 		el.FillWidth().Shrink(0)
 	}
+	a.wireAnnotatableElement(c, el, spans, runes, local, fs, weight, 1.8, containerID, att, onPlainClick)
+}
+
+func sanitizeObjectText(s string) string {
+	return strings.ReplaceAll(s, "\uFFFC", " ___ ")
+}
+
+func (a *App) wireAnnotatableElement(c *ui.Context, el ui.Element, spans []ui.Span, runes []rune, local []state.Annotation, fs float32, weight int, lineHeight float32, containerID string, att *state.Attempt, onPlainClick func()) {
+	nRunes := len(runes)
 	if a.AnnUI.ClearContainer == containerID {
 		el.SetTextSelection(0, 0)
 		a.AnnUI.ClearContainer = ""
@@ -493,7 +440,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	}
 
 	if e > s && e <= nRunes {
-		selText := strings.TrimSpace(string(runes[s:e]))
+		selText := strings.TrimSpace(strings.ReplaceAll(string(runes[s:e]), "\uFFFC", ""))
 		isDismissed := a.AnnUI.Dismissed != nil &&
 			a.AnnUI.Dismissed.ContainerID == containerID &&
 			a.AnnUI.Dismissed.Start == s &&
@@ -509,13 +456,13 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 				if a.AnnUI.Pending != nil && a.AnnUI.Pending.ContainerID != containerID {
 					a.AnnUI.ClearContainer = a.AnnUI.Pending.ContainerID
 				}
-				ax, topY, botY := selectionBounds(c, spans, runes, s, e, fs, weight, curBounds)
+				ax, topY, botY := selectionBounds(c, spans, runes, s, e, fs, weight, lineHeight, curBounds)
 				a.AnnUI.Pending = &PendingSelection{
 					ContainerID:   containerID,
 					Start:         s,
 					End:           e,
-					Text:          string(runes[s:e]),
-					Context:       extractSentenceContext(runes, s, e),
+					Text:          sanitizeObjectText(string(runes[s:e])),
+					Context:       sanitizeObjectText(extractSentenceContext(runes, s, e)),
 					AnchorX:       ax,
 					AnchorTopY:    topY,
 					AnchorBottomY: botY,
@@ -526,7 +473,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 				a.AnnUI.Dismissed = nil
 			} else if a.AnnUI.Pending == nil || a.AnnUI.Pending.ContainerID == containerID || pressing || el.Pressed() {
 				if a.AnnUI.Track == nil || a.AnnUI.Track.ContainerID != containerID || a.AnnUI.Track.Start != s || a.AnnUI.Track.End != e {
-					ax, topY, botY := selectionBounds(c, spans, runes, s, e, fs, weight, curBounds)
+					ax, topY, botY := selectionBounds(c, spans, runes, s, e, fs, weight, lineHeight, curBounds)
 					a.AnnUI.Track = &SelectionTracker{
 						ContainerID:   containerID,
 						Start:         s,
@@ -550,8 +497,8 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 						ContainerID:   containerID,
 						Start:         s,
 						End:           e,
-						Text:          string(runes[s:e]),
-						Context:       extractSentenceContext(runes, s, e),
+						Text:          sanitizeObjectText(string(runes[s:e])),
+						Context:       sanitizeObjectText(extractSentenceContext(runes, s, e)),
 						AnchorX:       a.AnnUI.Track.AnchorX,
 						AnchorTopY:    a.AnnUI.Track.AnchorTopY,
 						AnchorBottomY: a.AnnUI.Track.AnchorBottomY,
@@ -587,7 +534,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 		px, py, hasPos := el.PointerPosition()
 		var hit *state.Annotation
 		if hasPos && b.W > 0 {
-			layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: 1.8}, b.W)
+			layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: lineHeight}, b.W)
 			scaleY := float32(1)
 			if _, lh := layout.Size(); lh > 0 && b.H > 0 {
 				scaleY = b.H / lh
@@ -618,7 +565,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 				a.FocusedNoteID = hit.ID
 				a.AnnUI.HighlightMenu = nil
 			} else {
-				ax, topY, botY := selectionBounds(c, spans, runes, hit.StartOffset, hit.EndOffset, fs, weight, b)
+				ax, topY, botY := selectionBounds(c, spans, runes, hit.StartOffset, hit.EndOffset, fs, weight, lineHeight, b)
 				a.AnnUI.HighlightMenu = &HighlightMenu{
 					ContainerID:   containerID,
 					AnnotationID:  hit.ID,

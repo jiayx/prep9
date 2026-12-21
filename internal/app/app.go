@@ -19,6 +19,8 @@ import (
 
 type Screen string
 
+const appVersion = "v0.1.1"
+
 const (
 	ScreenHome    Screen = "home"
 	ScreenExam    Screen = "exam"
@@ -94,11 +96,14 @@ type App struct {
 	ActiveQuestion          int
 	ShowExactSec            bool
 	ExamPaused              bool
+	SidebarOpen             bool
 	SplitPct                float32
+	ReviewSplitPct          float32
 	Scrubbing               bool
 	ScrubPos                float64
 	ScrubWasPlaying         bool
 	NotesOpen               bool
+	LightboxImageURL        string
 	FocusedNoteID           string
 	OptionsOpen             bool
 	OptionsSub              string // "root" | "contrast" | "size"
@@ -150,6 +155,7 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		StoreStatus:        "all",
 		StoreSort:          "Default",
 		SplitPct:           50,
+		ReviewSplitPct:     60,
 		ActivePart:         1,
 		PlayingPart:        1,
 		ActiveQuestion:     1,
@@ -326,6 +332,7 @@ func (a *App) OpenTest(packID, section, mode string) {
 	a.ActiveQuestion = 1
 	a.Scrubbing = false
 	a.NotesOpen = false
+	a.LightboxImageURL = ""
 	a.OptionsOpen = false
 	a.HideScreen = false
 	a.ConfirmSubmit = false
@@ -383,6 +390,7 @@ func (a *App) ResetTest(packID, title string) {
 		a.AnnUI.Reset()
 		a.FocusedNoteID = ""
 		a.NotesOpen = false
+		a.LightboxImageURL = ""
 	}
 	if title != "" {
 		a.ShowToast(fmt.Sprintf("Reset progress for %s", title), false)

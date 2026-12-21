@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -180,5 +181,36 @@ func TestLocateListeningQuestions_SharedMultiPair(t *testing.T) {
 	anchors, _, _, _ := locateListeningQuestions(lines, details, 21, 30, 24)
 	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
 		t.Fatalf("expected Q23->Line 1 and Q24->Line 2 (not Line 0), got %+v", anchors)
+	}
+}
+
+func TestLocateFallbackSentenceInPassage(t *testing.T) {
+	paras := []pack.Paragraph{
+		{Text: "First paragraph introduces the general debate. Robots are widely discussed in engineering circles."},
+		{Text: "Richardson argues that robots have never shown themselves to be a threat to humans and it seems unlikely they ever will. Many people actually welcome machine intelligence."},
+		{Text: "Wolpert noted that expecting a machine close to the creative intelligence of a human within the next 50 years would be highly ambitious."},
+	}
+	d1 := scoring.QuestionResult{
+		Number:      28,
+		Prompt:      "Robots have not posed any danger to people so far.",
+		Explanation: "Richardson argues robots have never shown themselves to be a threat to humans and it seems unlikely they ever will.",
+	}
+	pIdx, sp, ok := locateFallbackSentenceInPassage(d1, paras, -1)
+	if !ok || pIdx != 1 {
+		t.Fatalf("expected Q28 to locate in para 1, got ok=%v pIdx=%d", ok, pIdx)
+	}
+	got := string([]rune(paras[pIdx].Text)[sp.Start:sp.End])
+	if !strings.Contains(got, "never shown themselves to be a threat") {
+		t.Fatalf("unexpected highlighted sentence for Q28: %q", got)
+	}
+
+	d2 := scoring.QuestionResult{
+		Number:      29,
+		Prompt:      "Achieving human-level creative AI in 50 years is unrealistic.",
+		Explanation: "Wolpert says expecting a machine close to the creative intelligence of a human within the next 50 years would be highly ambitious.",
+	}
+	pIdx2, _, ok2 := locateFallbackSentenceInPassage(d2, paras, -1)
+	if !ok2 || pIdx2 != 2 {
+		t.Fatalf("expected Q29 to locate in para 2, got ok=%v pIdx=%d", ok2, pIdx2)
 	}
 }
