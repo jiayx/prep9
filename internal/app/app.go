@@ -19,7 +19,7 @@ import (
 
 type Screen string
 
-const appVersion = "v0.1.1"
+const appVersion = "v0.1.2"
 
 const (
 	ScreenHome    Screen = "home"
