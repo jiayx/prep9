@@ -132,7 +132,22 @@ func (a *AudioPlayer) Playing() bool {
 	if a.el.IsUndefined() || a.el.IsNull() {
 		return false
 	}
-	return !a.el.Get("paused").Bool() && !a.el.Get("ended").Bool()
+	return !a.el.Get("paused").Bool() && !a.el.Get("ended").Bool() && a.el.Get("error").IsNull()
+}
+
+// Loading keeps the frame loop alive until metadata arrives for the slider.
+func (a *AudioPlayer) Loading() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.el.Truthy() && a.el.Get("readyState").Int() == 0 && a.el.Get("error").IsNull()
+}
+
+// Browser or OS interruptions can pause the element without a UI event.
+// Only the element's ended flag is evidence that a part actually finished.
+func (a *AudioPlayer) CanAdvance() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.el.Truthy() && a.el.Get("ended").Bool() && a.el.Get("error").IsNull()
 }
 
 func (a *AudioPlayer) Position() time.Duration {

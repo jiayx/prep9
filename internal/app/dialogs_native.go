@@ -62,10 +62,9 @@ func (a *App) ExportBackupDialog() {
 		if err != nil || dest == "" {
 			return
 		}
-		err = a.State.ExportTo(dest)
 		if a.Window != nil {
 			a.Window.Update(func() {
-				if err != nil {
+				if err := a.State.ExportTo(dest); err != nil {
 					a.ShowToast(fmt.Sprintf("Export failed: %v", err), true)
 				} else {
 					a.ShowToast("Backup exported successfully", false)
@@ -84,16 +83,8 @@ func (a *App) ImportBackupDialog() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		err = a.State.ImportFrom(paths[0])
 		if a.Window != nil {
-			a.Window.Update(func() {
-				if err != nil {
-					a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
-				} else {
-					a.RefreshCatalogs()
-					a.ShowToast("Backup restored successfully", false)
-				}
-			})
+			a.Window.Update(func() { a.restoreBackup(a.State.ImportFrom(paths[0])) })
 		}
 	}()
 }

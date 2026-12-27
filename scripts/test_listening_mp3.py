@@ -1,4 +1,4 @@
-"""MP3 start checks using synthetic frames and an FFmpeg stream copy."""
+"""MP3 boundary checks using synthetic frames and FFmpeg stream copies."""
 
 import shutil
 import tempfile
@@ -28,6 +28,15 @@ def frame(back=0, *, mono=False, crc=False, tag=b"", nonempty=None):
 
 
 class FirstFrameTest(unittest.TestCase):
+    def test_id3v1_must_begin_after_a_complete_frame(self):
+        trailer = b"TAG" + bytes(125)
+        stream = frame(tag=b"Info") + frame() + frame()
+        mp3.check_track(stream[:-128] + trailer)
+        with self.assertRaisesRegex(ValueError, "ID3v1"):
+            mp3.check_track(stream + trailer)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            mp3.check_track(stream[:-129] + trailer)
+
     def test_only_the_unused_pointer_changes(self):
         id3 = b"ID3\x04\x00\x10\x00\x00\x01\x01" + bytes(129) + b"3DI" + bytes(7)
         for mono in (True, False):
@@ -107,6 +116,28 @@ class ListeningPackTest(unittest.TestCase):
         with zipfile.ZipFile(self.output) as archive:
             with self.assertRaisesRegex(ValueError, "p2.mp3.*main_data_begin"):
                 mp3.check_archive(archive)
+
+    def test_staged_trailer_removal_requires_identical_audio(self):
+        tagged = frame() + b"TAG" + bytes(125)
+        self.track.write_bytes(tagged)
+        with patch.object(mp3, "_pcm_hash", side_effect=[b"before", b"after"]):
+            with self.assertRaisesRegex(ValueError, "decoded audio changed"):
+                package(self.stage, self.output)
+        self.assertEqual(self.track.read_bytes(), tagged)
+        self.assertFalse(self.output.exists())
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_staged_trailer_removal_preserves_audio_and_header(self):
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=460:duration=1",
+               "-c:a", "libmp3lame", "-y", self.track)
+        original = self.track.read_bytes()
+        self.track.write_bytes(original + b"TAG" + bytes(125))
+        self.assertFalse(mp3.repair_start(self.track))
+        package(self.stage, self.output)
+        self.assertEqual(self.track.read_bytes(), original)
+        self.assertFalse(mp3.prepare_track(self.track))
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertEqual(archive.read("audio/p2.mp3"), original)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
     def test_stream_copy_and_cached_cut(self):

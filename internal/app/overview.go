@@ -3,9 +3,11 @@ package app
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/state"
 )
@@ -29,9 +31,8 @@ func questionTypeDisplayName(qt string) string {
 	}
 }
 
-func (a *App) viewOverview(c *ui.Context) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewOverview() {
+	wp := workspacePalette()
 	hist := a.State.History
 
 	// Compute aggregate stats (split Listening vs Reading accuracy)
@@ -89,15 +90,15 @@ func (a *App) viewOverview(c *ui.Context) {
 	}
 
 	// Unified Home Page Shell
-	a.viewHomePage(c, "Learning Overview", nil, func() {
-		ui.Text(c, "Practice statistics, weak question-type radar & history").FontSize(12).TextColor(t.TextMuted)
+	a.viewHomePage("Learning Overview", nil, func() {
+		ui.Text("Practice statistics, weak question-type radar & history").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	}, func() {
-		ui.Scroll(c.Key("ov-scroll")).TrackScroll(&a.OverviewScroll).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(16).Padding(18, 24, 28, 24).Children(func() {
+		ui.ScrollView().Key("ov-scroll").TrackScroll(a.OverviewScroll).Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(16), s.Padding(18, 24, 28, 24)).Children(func() {
 				// 1. 4 Stat Cards (Listening & Reading accuracy split)
-				purpleFg := ui.Hex("#7c3aed")
+				purpleFg := s.Hex("#7c3aed")
 				if wp.IsDark {
-					purpleFg = ui.Hex("#c084fc")
+					purpleFg = s.Hex("#c084fc")
 				}
 				listenAccStr := "—"
 				if listenTotal > 0 {
@@ -113,68 +114,68 @@ func (a *App) viewOverview(c *ui.Context) {
 					studyLbl = fmt.Sprintf("%.1f hr", float64(studyMin)/60.0)
 				}
 
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					viewStatCard(c, "Listening Accuracy", listenAccStr, fmt.Sprintf("%d / %d correct", listenCorrect, listenTotal), wp.BlueFg)
-					viewStatCard(c, "Reading Accuracy", readAccStr, fmt.Sprintf("%d / %d correct", readCorrect, readTotal), wp.GreenFg)
-					viewStatCard(c, "Sessions", fmt.Sprintf("%d", totalSessions), fmt.Sprintf("%d d streak · %d Qs", streak, totalQ), wp.AmberFg)
-					viewStatCard(c, "Study Time", studyLbl, fmt.Sprintf("%d vocab saved", len(a.State.Vocab)), purpleFg)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					viewStatCard("Listening Accuracy", listenAccStr, fmt.Sprintf("%d / %d correct", listenCorrect, listenTotal), wp.BlueFg)
+					viewStatCard("Reading Accuracy", readAccStr, fmt.Sprintf("%d / %d correct", readCorrect, readTotal), wp.GreenFg)
+					viewStatCard("Sessions", fmt.Sprintf("%d", totalSessions), fmt.Sprintf("%d d streak · %d Qs", streak, totalQ), wp.AmberFg)
+					viewStatCard("Study Time", studyLbl, fmt.Sprintf("%d vocab saved", len(a.State.Vocab)), purpleFg)
 				})
 
 				// 2. Heatmap + Weak Question-Type Breakdown side-by-side
-				ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Stretch)).Children(func() {
 					// 22-week Heatmap
-					ui.Column(c).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(10).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(16, 18), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
 						const heatmapWeeks = 22
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "Practice Activity (Last 22 Weeks)").FontSize(14).Bold().TextColor(t.Text)
-							ui.Textf(c, "%d active days", len(dayCounts)).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+							ui.Text("Practice Activity (Last 22 Weeks)").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+							ui.Textf("%d active days", len(dayCounts)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 						})
 						now := time.Now()
 						today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 						todayDow := (int(today.Weekday()) + 6) % 7 // Mon=0..Sun=6
 						start := today.AddDate(0, 0, -(heatmapWeeks-1)*7-todayDow)
 
-						heatmapColor := func(cnt int) ui.Color {
+						heatmapColor := func(cnt int) s.Color {
 							if wp.IsDark {
 								if cnt >= 3 {
-									return ui.Hex("#4ade80")
+									return s.Hex("#4ade80")
 								} else if cnt == 2 {
-									return ui.Hex("#16a34a")
+									return s.Hex("#16a34a")
 								} else if cnt == 1 {
-									return ui.Hex("#14532d")
+									return s.Hex("#14532d")
 								}
-								return t.SurfaceHover
+								return s.Palette.SurfaceHover
 							}
 							if cnt >= 3 {
-								return ui.Hex("#15803d")
+								return s.Hex("#15803d")
 							} else if cnt == 2 {
-								return ui.Hex("#22c55e")
+								return s.Hex("#22c55e")
 							} else if cnt == 1 {
-								return ui.Hex("#86efac")
+								return s.Hex("#86efac")
 							}
-							return t.SurfaceHover
+							return s.Palette.SurfaceHover
 						}
 
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
 							// Weekday row labels (Mon / Wed / Fri)
-							ui.Column(c).Width(26).Shrink(0).Gap(3).Children(func() {
+							ui.Column().Style(s.Width(26), s.NoShrink(true), s.Gap(3)).Children(func() {
 								labels := [7]string{"Mon", "", "Wed", "", "Fri", "", ""}
 								for _, lbl := range labels {
-									ui.Row(c).Height(13).AlignItems(ui.Center).Children(func() {
+									ui.Row().Style(s.Height(13), s.Align(s.Center)).Children(func() {
 										if lbl != "" {
-											ui.Text(c, lbl).FontSize(10).TextColor(t.TextMuted)
+											ui.Text(lbl).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 										}
 									})
 								}
 							})
 
-							ui.Row(c).Gap(3).Children(func() {
+							ui.Row().Style(s.Gap(3)).Children(func() {
 								for w := 0; w < heatmapWeeks; w++ {
-									ui.Column(c).Gap(3).Children(func() {
+									ui.Column().Style(s.Gap(3)).Children(func() {
 										for d := 0; d < 7; d++ {
 											dt := start.AddDate(0, 0, w*7+d)
 											if dt.After(today) {
-												ui.Box(c).Width(13).Height(13)
+												ui.Box().Style(s.Width(13), s.Height(13))
 												continue
 											}
 											cnt := dayCounts[dt.Format("2006-01-02")]
@@ -186,7 +187,7 @@ func (a *App) viewOverview(c *ui.Context) {
 											} else if cnt > 1 {
 												tip = fmt.Sprintf("%s · %d sessions", dateStr, cnt)
 											}
-											ui.Box(c.Key(fmt.Sprintf("hm-%d-%d", w, d))).Width(13).Height(13).Radius(3).Background(cellBg).Tooltip(tip)
+											ui.Box().Key(fmt.Sprintf("hm-%d-%d", w, d)).Style(s.Width(13), s.Height(13), s.Radius(3), s.Background(cellBg)).Tooltip(tip)
 										}
 									})
 								}
@@ -194,32 +195,33 @@ func (a *App) viewOverview(c *ui.Context) {
 						})
 
 						// Date range & Less -> More legend
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-							ui.Textf(c, "%s – Today", start.Format("Jan 2")).FontSize(11).TextColor(t.TextMuted)
-							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-								ui.Text(c, "Less").FontSize(10.5).TextColor(t.TextMuted).Padding(0, 2, 0, 0)
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Padding(2, 0, 0, 0)).Children(func() {
+							ui.Textf("%s – Today", start.Format("Jan 2")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+							ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+								ui.Text("Less").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Padding(0, 2, 0, 0))
 								for _, lvl := range []int{0, 1, 2, 3} {
-									ui.Box(c).Width(10).Height(10).Radius(2).Background(heatmapColor(lvl))
+									ui.Box().Style(s.Width(10), s.Height(10), s.Radius(2), s.Background(heatmapColor(lvl)))
 								}
-								ui.Text(c, "More").FontSize(10.5).TextColor(t.TextMuted).Padding(0, 0, 0, 2)
+								ui.Text("More").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Padding(0, 0, 0, 2))
 							})
 						})
 					})
 
 					// Weak Question-Type Accuracy Bars (split by All / Listening / Reading)
-					ui.Column(c).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(10).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, "Accuracy by Question Type").FontSize(14).Bold().TextColor(t.Text)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(16, 18), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text("Accuracy by Question Type").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 							if a.OverviewTypeFilter == "" {
 								a.OverviewTypeFilter = "all"
 							}
-							if picked := viewSegmentedTabs(c, "ov-tflt", a.OverviewTypeFilter, []segmentedTab{
+							viewSegmentedTabs("ov-tflt", a.OverviewTypeFilter, []segmentedTab{
 								{ID: "all", Label: "All"},
 								{ID: "listening", Label: "Listening"},
 								{ID: "reading", Label: "Reading"},
-							}, 11); picked != "" {
+							}, 11, func(picked string) {
 								a.OverviewTypeFilter = picked
-							}
+								a.page.Notify()
+							})
 						})
 						typeTotals := allByType
 						if a.OverviewTypeFilter == "listening" {
@@ -228,7 +230,7 @@ func (a *App) viewOverview(c *ui.Context) {
 							typeTotals = readByType
 						}
 						if len(typeTotals) == 0 {
-							ui.Text(c, "No graded questions for this section yet.").FontSize(12.5).TextColor(t.TextMuted).FillWidth()
+							ui.Text("No graded questions for this section yet.").Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 						} else {
 							type rowStat struct {
 								qt   string
@@ -252,12 +254,12 @@ func (a *App) viewOverview(c *ui.Context) {
 							})
 							for _, r := range rows {
 								pctInt := int(math.Round(r.pct * 100))
-								ui.Column(c).FillWidth().Gap(3).Children(func() {
-									ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, questionTypeDisplayName(r.qt)).FontSize(12).Bold().TextColor(t.Text)
-										ui.Textf(c, "%d%%  (%d/%d)", pctInt, r.stat.Correct, r.stat.Total).FontSize(11.5).TextColor(t.TextMuted)
+								ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+									ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+										ui.Text(questionTypeDisplayName(r.qt)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+										ui.Textf("%d%%  (%d/%d)", pctInt, r.stat.Correct, r.stat.Total).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 									})
-									ui.Progress(c, r.pct).FillWidth()
+									ui.ProgressBar(r.pct).Style(s.Width(s.Fill))
 								})
 							}
 						}
@@ -265,17 +267,17 @@ func (a *App) viewOverview(c *ui.Context) {
 				})
 
 				// 3. Recent Practice History (flat rows inside a single card container)
-				ui.Column(c).FillWidth().Radius(12).Background(t.Surface).Border(1, t.Border).Clip().Children(func() {
-					ui.Row(c).FillWidth().Padding(14, 18).BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider).
-						Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Text(c, "Practice History").FontSize(15).Bold().TextColor(t.Text)
-						if picked := viewSegmentedTabs(c, "ov-flt", a.OverviewFilter, []segmentedTab{
+				ui.Column().Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(14, 18), s.BorderColor(wp.Divider), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(10), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+						ui.Text("Practice History").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+						viewSegmentedTabs("ov-flt", a.OverviewFilter, []segmentedTab{
 							{ID: "all", Label: "All"},
 							{ID: "reading", Label: "Reading"},
 							{ID: "listening", Label: "Listening"},
-						}, 12); picked != "" {
+						}, 12, func(picked string) {
 							a.OverviewFilter = picked
-						}
+							a.page.Notify()
+						})
 					})
 
 					var filteredHist []state.PracticeRecord
@@ -286,39 +288,34 @@ func (a *App) viewOverview(c *ui.Context) {
 						filteredHist = append(filteredHist, rec)
 					}
 
-					var deleteID string
 					for i, r := range filteredHist {
 						pct := 0
 						if r.Total > 0 {
 							pct = int(math.Round(float64(r.RawScore) * 100 / float64(r.Total)))
 						}
 						installed := a.IsInstalled(r.TestID)
-						row := ui.Row(c.Key("hrec-"+r.ID)).FillWidth().Padding(11, 18).
-							AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12)
+						row := ui.Row().Key("hrec-"+r.ID).Style(s.Width(s.Fill), s.Padding(11, 18), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12))
 						if i < len(filteredHist)-1 {
-							row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+							row.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(wp.Divider))
 						}
 						if installed {
-							row.Cursor(ui.CursorPointer)
+							row.Style(s.Cursor(s.CursorPointer))
 						}
-						if row.Hovered() {
-							row.Background(wp.RowHover)
-						}
+						row.Style(s.Hover(s.Background(wp.RowHover)))
 
-						delClicked := false
 						row.Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-									ui.Text(c, r.Title).FontSize(13.5).Bold().TextColor(t.Text)
-									ui.Box(c).Padding(1, 7).Radius(999).Background(wp.BlueBg).Shrink(0).Children(func() {
-										ui.Text(c, r.Section).FontSize(10.5).Bold().TextColor(wp.BlueFg)
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+									ui.Text(r.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+									ui.Box().Style(s.Padding(1, 7), s.Radius(999), s.Background(wp.BlueBg), s.NoShrink(true)).Children(func() {
+										ui.Text(r.Section).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(wp.BlueFg))
 									})
 								})
-								ui.Textf(c, "%s  ·  Duration %dm %02ds", r.CompletedAt.Local().Format("2006-01-02 15:04"), r.DurationSec/60, r.DurationSec%60).
-									FontSize(11.5).TextColor(t.TextMuted)
+								ui.Textf("%s  ·  Duration %dm %02ds", r.CompletedAt.Local().Format("2006-01-02 15:04"), r.DurationSec/60, r.DurationSec%60).
+									Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 							})
 
-							ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(0).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(10), s.NoShrink(true)).Children(func() {
 								if r.Total > 0 {
 									scoreBg := wp.GreenBg
 									scoreFg := wp.GreenFg
@@ -329,36 +326,27 @@ func (a *App) viewOverview(c *ui.Context) {
 										scoreBg = wp.AmberBg
 										scoreFg = wp.AmberFg
 									}
-									ui.Box(c).Padding(3, 9).Radius(999).Background(scoreBg).Children(func() {
-										ui.Textf(c, "%d/%d · %d%%", r.RawScore, r.Total, pct).FontSize(11.5).Bold().TextColor(scoreFg)
+									ui.Box().Style(s.Padding(3, 9), s.Radius(999), s.Background(scoreBg)).Children(func() {
+										ui.Textf("%d/%d · %d%%", r.RawScore, r.Total, pct).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(scoreFg))
 									})
 								}
 								if installed {
-									ui.Text(c, "Review ›").FontSize(12.5).FontWeight(500).TextColor(wp.BlueFg)
+									ui.Text("Review ›").Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(wp.BlueFg))
 								}
-								if ui.Button(c.Key("hdel-"+r.ID), "×").Tooltip("Delete record").Clicked() {
-									delClicked = true
-									deleteID = r.ID
-								}
+								ui.Button("×").Key("hdel-" + r.ID).Tooltip("Delete record").OnClick(func() {
+									a.State.History = slices.DeleteFunc(a.State.History, func(rec state.PracticeRecord) bool { return rec.ID == r.ID })
+									_ = a.State.Save()
+									a.page.Notify()
+								})
 							})
 						})
-						if row.Clicked() && !delClicked && installed {
-							a.OpenResults(r.TestID, r.Section)
+						if installed {
+							row.OnClick(func() { a.OpenResults(r.TestID, r.Section) })
 						}
-					}
-					if deleteID != "" {
-						next := make([]state.PracticeRecord, 0, len(a.State.History))
-						for _, rec := range a.State.History {
-							if rec.ID != deleteID {
-								next = append(next, rec)
-							}
-						}
-						a.State.History = next
-						_ = a.State.Save()
 					}
 					if len(filteredHist) == 0 {
-						ui.Text(c, "No practice records yet. Complete and submit any test to track your progress here.").
-							FontSize(12.5).TextColor(t.TextMuted).Padding(16, 18)
+						ui.Text("No practice records yet. Complete and submit any test to track your progress here.").
+							Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.Padding(16, 18))
 					}
 				})
 			})
@@ -366,11 +354,10 @@ func (a *App) viewOverview(c *ui.Context) {
 	})
 }
 
-func viewStatCard(c *ui.Context, title, value, sub string, accent ui.Color) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(12).Bold().TextColor(t.TextMuted)
-		ui.Text(c, value).FontSize(24).Bold().TextColor(accent)
-		ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+func viewStatCard(title, value, sub string, accent s.Color) {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(14, 16), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(4)).Children(func() {
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+		ui.Text(value).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(accent))
+		ui.Text(sub).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 	})
 }

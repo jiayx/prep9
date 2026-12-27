@@ -5,300 +5,282 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/state"
 )
 
-func (a *App) viewHome(c *ui.Context) {
-	t := c.Theme()
-	bar := c.TitleBar()
+func (a *App) viewHome() {
+	c := ui.Current()
+	bar := c.TitleBar().Get()
 	sidebarTop := max(bar.Bottom+12, 18)
-	winW, _ := c.Size()
-	narrow := winW > 0 && winW < 860
+	narrow := a.narrowHome.Get()
 	if !narrow && a.SidebarOpen {
 		a.SidebarOpen = false
 	}
 
 	isDark := a.State.Settings.Theme == state.ThemeDark
-	sidebarBg := ui.Hex("#eef0f5")
-	sidebarBdr := ui.Hex("#dfe3ec")
+	sidebarBg := s.Hex("#eef0f5")
+	sidebarBdr := s.Hex("#dfe3ec")
 	if isDark {
-		sidebarBg = ui.Hex("#131c2e")
-		sidebarBdr = ui.Hex("#1e293b")
+		sidebarBg = s.Hex("#131c2e")
+		sidebarBdr = s.Hex("#1e293b")
 	}
 
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.Background).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
 		if !narrow {
 			// Modern macOS-style tinted sidebar
-			ui.Column(c).Width(238).Shrink(0).FillHeight().
-				Background(sidebarBg).
-				BorderWidth(0, 1, 0, 0).BorderColor(sidebarBdr).
+			ui.Column().Style(s.Width(238), s.NoShrink(true), s.Height(s.Fill), s.Background(sidebarBg), s.BorderColor(sidebarBdr), s.BorderWidth(0, 1, 0, 0)).
 				Children(func() {
-					a.viewSidebarContent(c, sidebarTop, sidebarBdr, false)
+					a.viewSidebarContent(sidebarTop, sidebarBdr, false)
 				})
 		}
 
 		// Main Content Canvas
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(t.Background).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			switch HomeTab(a.HomeTab) {
 			case HomeTabOverview:
-				a.viewOverview(c)
+				a.viewOverview()
 			case HomeTabStore:
-				a.viewStore(c)
+				a.viewStore()
 			case HomeTabVocab:
-				a.viewVocab(c)
+				a.viewVocab()
 			case HomeTabSettings:
-				a.viewSettings(c)
+				a.viewSettings()
 			default:
-				a.viewLibrary(c)
+				a.viewLibrary()
 			}
 		})
 	})
 
 	if narrow && a.SidebarOpen {
-		if c.Shortcut(0, ui.KeyEscape) {
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			a.SidebarOpen = false
-		}
-		ui.Overlay(c, func() {
-			backdrop := ui.Box(c.Key("sidebar-drawer-backdrop")).Absolute().Top(0).Left(0).Fill().
-				Background(ui.RGBA(15, 23, 42, 0.42))
-			if backdrop.Clicked() {
+			a.page.Notify()
+		})
+		ui.Overlay(func() {
+			backdrop := ui.Box().Key("sidebar-drawer-backdrop").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(15, 23, 42, 0.42)))
+			backdrop.OnClick(func() {
 				a.SidebarOpen = false
-			}
-			ui.Column(c.Key("sidebar-drawer-panel")).Absolute().Top(0).Left(0).Width(248).FillHeight().
-				Background(sidebarBg).
-				BorderWidth(0, 1, 0, 0).BorderColor(sidebarBdr).
-				Shadow(6, 0, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
+				a.page.Notify()
+			})
+			ui.Column().Key("sidebar-drawer-panel").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(248), s.Height(s.Fill), s.Background(sidebarBg), s.BorderColor(sidebarBdr), s.Shadow(s.BoxShadow{X: 6, Y: 0, Blur: 24, Spread: 0, Color: s.RGBA(0, 0, 0, 0.22)}), s.BorderWidth(0, 1, 0, 0)).
 				Children(func() {
-					a.viewSidebarContent(c, sidebarTop, sidebarBdr, true)
+					a.viewSidebarContent(sidebarTop, sidebarBdr, true)
 				})
 		})
 	}
 }
 
-func (a *App) viewSidebarContent(c *ui.Context, sidebarTop float32, sidebarBdr ui.Color, isDrawer bool) {
-	t := c.Theme()
+func (a *App) viewSidebarContent(sidebarTop float32, sidebarBdr s.Color, isDrawer bool) {
 	isDark := a.State.Settings.Theme == state.ThemeDark
-	hoverBg := ui.Hex("#e3e6ee")
+	hoverBg := s.Hex("#e3e6ee")
 	if isDark {
-		hoverBg = ui.Hex("#1e293b")
+		hoverBg = s.Hex("#1e293b")
 	}
 
 	// Draggable top area clearing macOS traffic lights
-	ui.Box(c).FillWidth().Height(sidebarTop).DragWindow()
+	ui.Box().Style(s.Width(s.Fill), s.Height(sidebarTop)).DragWindow()
 
-	ui.Column(c).FillWidth().Grow(1).Padding(4, 14, 12, 14).Gap(18).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Padding(4, 14, 12, 14), s.Gap(18)).Children(func() {
 		// Brand mark
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(2, 6).DragWindow().Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Prep").FontSize(22).Bold().TextColor(t.Text)
-				ui.Text(c, "9").FontSize(22).Bold().TextColor(ui.Hex("#d92338"))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(2, 6)).DragWindow().Children(func() {
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				ui.Text("Prep").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+				ui.Text("9").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(s.Hex("#d92338")))
 			})
 			if isDrawer {
-				closeBtn := ui.ButtonBase(c.Key("sidebar-drawer-close")).Width(28).Height(28).Radius(6).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Close sidebar")
-				if closeBtn.Hovered() {
-					closeBtn.Background(hoverBg)
-				}
+				closeBtn := ui.ButtonBase().Key("sidebar-drawer-close").Style(s.Width(28), s.Height(28), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip("Close sidebar")
+				closeBtn.Style(s.Hover(s.Background(hoverBg)))
 				closeBtn.Children(func() {
-					ui.Text(c, "×").FontSize(18).TextColor(t.TextMuted)
+					ui.Text("×").Style(s.FontSize(18), s.TextColor(s.Palette.TextMuted))
 				})
-				if closeBtn.Clicked() {
+				closeBtn.OnClick(func() {
 					a.SidebarOpen = false
-				}
+					a.page.Notify()
+				})
 			}
 		})
 
 		// Navigation section
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, "WORKSPACE").FontSize(10.5).Bold().TextColor(t.TextMuted).Padding(0, 8, 4, 8)
-			a.viewSidebarNavItem(c, "nav-overview", string(HomeTabOverview), "Overview", svgNavOverview, "")
-			a.viewSidebarNavItem(c, "nav-library", string(HomeTabLibrary), "Library", svgNavLibrary, fmt.Sprintf("%d", len(a.Installed)))
-			a.viewSidebarNavItem(c, "nav-store", string(HomeTabStore), "Pack Store", svgNavStore, "")
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text("WORKSPACE").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Padding(0, 8, 4, 8))
+			a.viewSidebarNavItem("nav-overview", string(HomeTabOverview), "Overview", svgNavOverview, "")
+			a.viewSidebarNavItem("nav-library", string(HomeTabLibrary), "Library", svgNavLibrary, fmt.Sprintf("%d", len(a.Installed)))
+			a.viewSidebarNavItem("nav-store", string(HomeTabStore), "Pack Store", svgNavStore, "")
 			vocabCnt := ""
 			if len(a.State.Vocab) > 0 {
 				vocabCnt = fmt.Sprintf("%d", len(a.State.Vocab))
 			}
-			a.viewSidebarNavItem(c, "nav-vocab", string(HomeTabVocab), "Vocabulary", svgNavVocab, vocabCnt)
-			a.viewSidebarNavItem(c, "nav-settings", string(HomeTabSettings), "Settings", svgNavSettings, "")
+			a.viewSidebarNavItem("nav-vocab", string(HomeTabVocab), "Vocabulary", svgNavVocab, vocabCnt)
+			a.viewSidebarNavItem("nav-settings", string(HomeTabSettings), "Settings", svgNavSettings, "")
 		})
 
-		ui.Spacer(c)
+		ui.Spacer()
 	})
 
 	// Footer: quick Light/Dark theme toggle + version
-	ui.Row(c).FillWidth().Padding(10, 14).BorderWidth(1, 0, 0, 0).BorderColor(sidebarBdr).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(10, 14), s.BorderColor(sidebarBdr), s.Align(s.Center), s.Justify(s.SpaceBetween), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 		toggleIcon := svgThemeMoon
 		toggleLabel := "Dark"
 		if isDark {
 			toggleIcon = svgThemeSun
 			toggleLabel = "Light"
 		}
-		themeBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Padding(5, 8).Radius(6).Cursor(ui.CursorPointer).
+		themeBtn := ui.ButtonBase().Key("sidebar-theme-toggle").Style(s.Padding(5, 8), s.Radius(6), s.Cursor(s.CursorPointer)).
 			Tooltip("Switch Light / Dark theme")
-		if themeBtn.Hovered() {
-			themeBtn.Background(hoverBg)
-		}
+		themeBtn.Style(s.Hover(s.Background(hoverBg)))
 		themeBtn.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, toggleIcon).Size(14, 14).TextColor(t.TextMuted)
-				ui.Text(c, toggleLabel).FontSize(12).FontWeight(500).TextColor(t.TextMuted)
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Icon(toggleIcon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+				ui.Text(toggleLabel).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.Palette.TextMuted))
 			})
 		})
-		if themeBtn.Clicked() {
+		themeBtn.OnClick(func() {
 			if isDark {
 				a.State.Settings.Theme = state.ThemeLight
 			} else {
 				a.State.Settings.Theme = state.ThemeDark
 			}
+			ui.Current().SetTheme(appThemeFor(a.State.Settings.Theme))
+			a.page.Notify()
 			_ = a.State.Save()
-		}
+		})
 
-		ui.Text(c, appVersion).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(appVersion).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 // viewHomeTopBar renders a unified 52px header toolbar across all Home tabs
 // (flush with macOS traffic lights, and a clean sticky top bar on Windows, iPadOS & Web).
-func (a *App) viewHomeTopBar(c *ui.Context, title string, leftExtra func(), rightActions func()) {
-	t := c.Theme()
-	wp := workspacePalette(c)
-	bar := c.TitleBar()
+func (a *App) viewHomeTopBar(title string, leftExtra func(), rightActions func()) {
+	c := ui.Current()
+	wp := workspacePalette()
+	bar := c.TitleBar().Peek()
 	hdrH := max(bar.Height, 52)
-	winW, _ := c.Size()
-	narrow := winW > 0 && winW < 860
+	narrow := a.narrowHome.Peek()
 	leftPad := float32(24)
-	rightPad := float32(24)
+	rightPad := max(float32(24), bar.Right+12)
 	if narrow {
 		leftPad = max(bar.Left+12, 16)
-		rightPad = 16
+		rightPad = max(float32(16), bar.Right+12)
 	}
 
-	ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, rightPad, 0, leftPad).Background(t.Background).
-		BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider).AlignItems(ui.Center).Gap(12).DragWindow().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(hdrH), s.NoShrink(true), s.Padding(0, rightPad, 0, leftPad), s.Background(s.Palette.Background), s.BorderColor(wp.Divider), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 			if narrow {
-				menuBtn := ui.ButtonBase(c.Key("home-sidebar-toggle")).Width(32).Height(32).Radius(6).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle sidebar")
-				if menuBtn.Hovered() {
-					menuBtn.Background(wp.RowHover)
-				}
+				menuBtn := ui.ButtonBase().Key("home-sidebar-toggle").Style(s.Width(32), s.Height(32), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip("Toggle sidebar")
+				menuBtn.Style(s.Hover(s.Background(wp.RowHover)))
 				menuBtn.Children(func() {
-					ui.Icon(c, svgMenuHamburger).Size(16, 16).TextColor(t.Text)
+					ui.Icon(svgMenuHamburger).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Text))
 				})
-				if menuBtn.Clicked() {
+				menuBtn.OnClick(func() {
 					a.SidebarOpen = !a.SidebarOpen
-				}
+					a.page.Notify()
+				})
 			}
-			ui.Text(c, title).FontSize(16.5).Bold().TextColor(t.Text)
+			ui.Text(title).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if leftExtra != nil {
 				leftExtra()
 			}
 		})
-		ui.Spacer(c).DragWindow()
+		ui.Spacer().DragWindow()
 		if rightActions != nil {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(rightActions)
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(rightActions)
 		}
 	})
 }
 
 // viewHomePage enforces identical 52px topbar across all Home tabs with full-bleed body
 // so scrollbars sit flush against the window's right edge.
-func (a *App) viewHomePage(c *ui.Context, title string, leftExtra func(), rightActions func(), body func()) {
-	a.viewHomeTopBar(c, title, leftExtra, rightActions)
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(body)
+func (a *App) viewHomePage(title string, leftExtra func(), rightActions func(), body func()) {
+	a.viewHomeTopBar(title, leftExtra, rightActions)
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
 }
 
-func (a *App) viewSidebarNavItem(c *ui.Context, key, tabID, label string, icon *ui.SVG, count string) {
-	t := c.Theme()
+func (a *App) viewSidebarNavItem(key, tabID, label string, icon *ui.SVG, count string) {
 	isDark := a.State.Settings.Theme == state.ThemeDark
 	active := a.HomeTab == tabID
-	bg := ui.RGBA(0, 0, 0, 0)
-	bdr := ui.RGBA(0, 0, 0, 0)
-	fg := t.TextMuted
+	bg := s.RGBA(0, 0, 0, 0)
+	bdr := s.RGBA(0, 0, 0, 0)
+	fg := s.Palette.TextMuted
 	if active {
-		bg = t.Surface
-		bdr = t.Border
-		fg = t.Text
+		bg = s.Palette.Surface
+		bdr = s.Palette.Border
+		fg = s.Palette.Text
 	}
 
-	row := ui.Row(c.Key(key)).FillWidth().Padding(9, 12).Radius(8).Background(bg).Border(1, bdr).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
-	if !active && row.Hovered() {
-		if isDark {
-			row.Background(ui.Hex("#1e293b"))
-		} else {
-			row.Background(ui.Hex("#e3e6ee"))
-		}
+	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(9, 12), s.Radius(8), s.Background(bg), s.BorderWidth(1), s.BorderColor(bdr), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer))
+	if !active {
+		row.Style(s.Hover(s.Background(s.LightDark(s.Hex("#e3e6ee"), s.Hex("#1e293b")))))
 	}
 	row.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
-			ui.Icon(c, icon).Size(14, 14).TextColor(fg)
-			ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(fg)
+		ui.Row().Style(s.Align(s.Center), s.Gap(9)).Children(func() {
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(fg))
+			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(fg))
 		})
 		if count != "" {
-			pillBg := t.SurfaceHover
-			pillFg := t.TextMuted
+			pillBg := s.Palette.SurfaceHover
+			pillFg := s.Palette.TextMuted
 			if active {
-				pillBg = ui.Hex("#eff6ff")
-				pillFg = ui.Hex("#2563eb")
+				pillBg = s.Hex("#eff6ff")
+				pillFg = s.Hex("#2563eb")
 				if isDark {
-					pillBg = ui.Hex("#1e3a5f")
-					pillFg = ui.Hex("#93c5fd")
+					pillBg = s.Hex("#1e3a5f")
+					pillFg = s.Hex("#93c5fd")
 				}
 			}
-			ui.Box(c).Padding(1, 7).Radius(999).Background(pillBg).Children(func() {
-				ui.Text(c, count).FontSize(11).Bold().TextColor(pillFg)
+			ui.Box().Style(s.Padding(1, 7), s.Radius(999), s.Background(pillBg)).Children(func() {
+				ui.Text(count).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(pillFg))
 			})
 		}
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.HomeTab = tabID
 		a.SidebarOpen = false
-	}
+		a.page.Notify()
+	})
 }
 
-func (a *App) viewLibrary(c *ui.Context) {
-	wp := workspacePalette(c)
+func (a *App) viewLibrary() {
+	wp := workspacePalette()
 
-	a.viewHomePage(c, "Test Library", func() {
+	a.viewHomePage("Test Library", func() {
 		if len(a.Installed) > 0 {
 			lbl := fmt.Sprintf("%d packs", len(a.Installed))
 			if len(a.Installed) == 1 {
 				lbl = "1 pack"
 			}
-			ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
-				ui.Text(c, lbl).FontSize(11.5).Bold().TextColor(wp.ChipFg)
+			ui.Box().Style(s.Padding(2, 9), s.Radius(999), s.Background(wp.ChipBg)).Children(func() {
+				ui.Text(lbl).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(wp.ChipFg))
 			})
 		}
 	}, func() {
-		ui.TextInput(c.Key("lib-search"), &a.SearchQuery).Placeholder("Search packs...").Width(220)
-		if ui.PrimaryButton(c.Key("lib-import"), "+ Import .zip").Clicked() {
+		ui.TextInput(&a.SearchQuery).Placeholder("Search packs...").Key("lib-search").Style(s.Width(220))
+		ui.PrimaryButton("+ Import .zip").Key("lib-import").OnClick(func() {
 			a.OpenImportDialog()
-		}
+		})
 	}, func() {
-		a.viewLibraryBody(c)
+		ui.Dynamic(a.viewLibraryBody)
 	})
 }
 
-func (a *App) viewLibraryBody(c *ui.Context) {
-	t := c.Theme()
-
+func (a *App) viewLibraryBody() {
+	c := ui.Current()
 	if len(a.Installed) == 0 {
-		ui.Box(c).FillWidth().Grow(1).Padding(18, 24, 24, 24).Children(func() {
-			ui.Column(c).Fill().Center().Gap(12).Background(t.Surface).Radius(12).
-				Border(1, t.Border).Padding(48).Children(func() {
-				ui.Text(c, "No IELTS Packs Installed Yet").FontSize(19).Bold().TextColor(t.Text)
-				ui.Text(c, "This native client ships with zero bundled questions. Subscribe to a catalog.json URL in Pack Store, or drag a local .zip pack here.").FontSize(13.5).TextColor(t.TextMuted)
-				ui.Row(c).Gap(10).Padding(8, 0, 0, 0).Children(func() {
-					if ui.PrimaryButton(c.Key("empty-store"), "Browse Pack Store").Clicked() {
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(18, 24, 24, 24)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Background(s.Palette.Surface), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Padding(48)).Children(func() {
+				ui.Text("No IELTS Packs Installed Yet").Style(s.FontSize(19), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+				ui.Text("This native client ships with zero bundled questions. Subscribe to a catalog.json URL in Pack Store, or drag a local .zip pack here.").Style(s.FontSize(13.5), s.TextColor(s.Palette.TextMuted))
+				ui.Row().Style(s.Gap(10), s.Padding(8, 0, 0, 0)).Children(func() {
+					ui.PrimaryButton("Browse Pack Store").Key("empty-store").OnClick(func() {
 						a.HomeTab = string(HomeTabStore)
-					}
-					if ui.Button(c.Key("empty-import"), "Import Local .zip...").Clicked() {
+						a.page.Notify()
+					})
+					ui.Button("Import Local .zip...").Key("empty-import").OnClick(func() {
 						a.OpenImportDialog()
-					}
+					})
 				})
 			})
 		})
@@ -306,31 +288,34 @@ func (a *App) viewLibraryBody(c *ui.Context) {
 	}
 
 	// Compact Filter & View-Mode Bar
-	ui.Row(c).FillWidth().Padding(16, 24, 12, 24).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-			if picked := viewSegmentedTabs(c, "lib-stat", a.LibraryStatus, []segmentedTab{
+	ui.Row().Style(s.Width(s.Fill), s.Padding(16, 24, 12, 24), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
+			viewSegmentedTabs("lib-stat", a.LibraryStatus, []segmentedTab{
 				{ID: "all", Label: "All"},
 				{ID: "practiced", Label: "Practiced"},
 				{ID: "unstarted", Label: "Unstarted"},
-			}, 12); picked != "" {
+			}, 12, func(picked string) {
 				a.LibraryStatus = picked
-			}
-			ui.Select(c.Key("lib-part"), &a.LibraryPart, []string{"All Parts", "P1", "P2", "P3", "Full"}).Width(112)
+				a.page.Notify()
+			})
+			part := ui.NewSignal(a.LibraryPart)
+			ui.Select(part, []string{"All Parts", "P1", "P2", "P3", "Full"}).Key("lib-part").Style(s.Width(112)).OnChange(func() { a.LibraryPart = part.Peek(); a.page.Notify() })
 		})
 
 		viewMode := "cards"
 		if a.LibraryCompact {
 			viewMode = "compact"
 		}
-		if picked := viewSegmentedTabs(c, "lib-view", viewMode, []segmentedTab{
+		viewSegmentedTabs("lib-view", viewMode, []segmentedTab{
 			{ID: "cards", Label: "Cards"},
 			{ID: "compact", Label: "List"},
-		}, 12); picked != "" {
+		}, 12, func(picked string) {
 			a.LibraryCompact = picked == "compact"
-		}
+			a.page.Notify()
+		})
 	})
 
-	q := strings.ToLower(strings.TrimSpace(a.SearchQuery))
+	q := strings.ToLower(strings.TrimSpace(a.SearchQuery.Get()))
 	var filtered []pack.InstalledPack
 	for _, p := range a.Installed {
 		if q != "" && !strings.Contains(strings.ToLower(p.Manifest.Title+" "+p.Manifest.Book+" "+strings.Join(p.Manifest.Tags, " ")), q) {
@@ -370,22 +355,21 @@ func (a *App) viewLibraryBody(c *ui.Context) {
 	}
 
 	if len(filtered) == 0 {
-		ui.Box(c).FillWidth().Grow(1).Padding(2, 24, 24, 24).Children(func() {
-			ui.Column(c).Fill().Center().Gap(8).Background(t.Surface).Radius(12).
-				Border(1, t.Border).Padding(36).Children(func() {
-				ui.Text(c, "No packs match the current filter.").FontSize(13.5).TextColor(t.TextMuted)
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(2, 24, 24, 24)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(s.Palette.Surface), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Padding(36)).Children(func() {
+				ui.Text("No packs match the current filter.").Style(s.FontSize(13.5), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		return
 	}
 
 	if a.LibraryCompact {
-		ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(2, 24, 24, 24).Children(func() {
-			ui.Column(c).Fill().Background(t.Surface).Radius(12).Border(1, t.Border).Clip().Children(func() {
-				ui.Scroll(c.Key("lib-scroll")).TrackScroll(&a.LibraryScroll).Fill().Children(func() {
-					ui.Column(c).FillWidth().Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(2, 24, 24, 24)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Surface), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip)).Children(func() {
+				ui.ScrollView().Key("lib-scroll").TrackScroll(a.LibraryScroll).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
 						for i, p := range filtered {
-							a.viewInstalledCompactRow(c, p, i < len(filtered)-1)
+							a.viewInstalledCompactRow(p, i < len(filtered)-1)
 						}
 					})
 				})
@@ -395,7 +379,7 @@ func (a *App) viewLibraryBody(c *ui.Context) {
 	}
 
 	// Responsive 2-column card grid (accounting for pinned 238px sidebar so card action buttons always fit)
-	winW, _ := c.Size()
+	winW := c.Size().Get().Width
 	availW := winW
 	if availW >= 860 {
 		availW -= 238
@@ -405,17 +389,17 @@ func (a *App) viewLibraryBody(c *ui.Context) {
 		cols = 1
 	}
 
-	ui.Scroll(c.Key("lib-scroll")).TrackScroll(&a.LibraryScroll).FillWidth().Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Gap(14).Padding(2, 24, 28, 24).Children(func() {
+	ui.ScrollView().Key("lib-scroll").TrackScroll(a.LibraryScroll).Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(2, 24, 28, 24)).Children(func() {
 			for i := 0; i < len(filtered); i += cols {
-				ui.Row(c.Key(fmt.Sprintf("lib-grid-r-%d", i))).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Key(fmt.Sprintf("lib-grid-r-%d", i)).Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Stretch)).Children(func() {
 					for j := 0; j < cols; j++ {
 						idx := i + j
 						if idx < len(filtered) {
-							a.viewInstalledCard(c, filtered[idx])
+							a.viewInstalledCard(filtered[idx])
 						} else {
 							// Empty spacer to keep odd last card aligned to half width
-							ui.Box(c).Grow(1).MinWidth(0)
+							ui.Box().Style(s.Grow(1), s.MinWidth(0))
 						}
 					}
 				})
@@ -424,96 +408,88 @@ func (a *App) viewLibraryBody(c *ui.Context) {
 	})
 }
 
-func (a *App) viewInstalledCompactRow(c *ui.Context, p pack.InstalledPack, withDivider bool) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewInstalledCompactRow(p pack.InstalledPack, withDivider bool) {
+	wp := workspacePalette()
 	isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
 	rec := a.State.LatestRecord(p.Manifest.ID)
 
-	row := ui.Row(c.Key("crow-"+p.Manifest.ID)).FillWidth().Padding(11, 22, 11, 18).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12)
+	row := ui.Row().Key("crow-"+p.Manifest.ID).Style(s.Width(s.Fill), s.Padding(11, 22, 11, 18), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12))
 	if withDivider {
-		row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+		row.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(wp.Divider))
 	}
-	if row.Hovered() {
-		row.Background(wp.RowHover)
-	}
+	row.Style(s.Hover(s.Background(wp.RowHover)))
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, p.Manifest.Title).FontSize(13.5).Bold().TextColor(t.Text)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(p.Manifest.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if rec != nil && rec.Total > 0 {
 				pct := int(math.Round(float64(rec.RawScore) * 100 / float64(rec.Total)))
-				ui.Box(c).Padding(1, 7).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
-					ui.Textf(c, "%d/%d · %d%%", rec.RawScore, rec.Total, pct).FontSize(10.5).Bold().TextColor(wp.GreenFg)
+				ui.Box().Style(s.Padding(1, 7), s.Radius(999), s.Background(wp.GreenBg), s.NoShrink(true)).Children(func() {
+					ui.Textf("%d/%d · %d%%", rec.RawScore, rec.Total, pct).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(wp.GreenFg))
 				})
 			}
 			if !p.InstalledAt.IsZero() {
-				ui.Text(c, p.InstalledAt.Local().Format("01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(p.InstalledAt.Local().Format("01-02 15:04")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
 			if isReadingOnly {
-				if ui.PrimaryButton(c.Key("cr-open-"+p.Manifest.ID), "Start").Clicked() {
+				ui.PrimaryButton("Start").Key("cr-open-" + p.Manifest.ID).OnClick(func() {
 					a.OpenTest(p.Manifest.ID, "reading", "single")
-				}
-				if ui.Button(c.Key("cr-rev-"+p.Manifest.ID), "Review").Clicked() {
+				})
+				ui.Button("Review").Key("cr-rev-" + p.Manifest.ID).OnClick(func() {
 					a.OpenResults(p.Manifest.ID, "reading")
-				}
+				})
 			} else {
-				if ui.PrimaryButton(c.Key("cr-full-"+p.Manifest.ID), "Mock").Clicked() {
+				ui.PrimaryButton("Mock").Key("cr-full-" + p.Manifest.ID).OnClick(func() {
 					a.OpenTest(p.Manifest.ID, "listening", "full")
-				}
-				if ui.Button(c.Key("cr-rev-"+p.Manifest.ID), "Review").Clicked() {
+				})
+				ui.Button("Review").Key("cr-rev-" + p.Manifest.ID).OnClick(func() {
 					a.OpenResults(p.Manifest.ID, "listening")
-				}
+				})
 			}
 		})
 	})
 }
 
-func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewInstalledCard(p pack.InstalledPack) {
+	wp := workspacePalette()
 	att, hasAttempt := a.State.Attempts[p.Manifest.ID]
 	isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
 	rec := a.State.LatestRecord(p.Manifest.ID)
 
-	ui.Column(c.Key("card-"+p.Manifest.ID)).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).
-		Background(t.Surface).Border(1, t.Border).Justify(ui.SpaceBetween).Gap(14).Children(func() {
+	ui.Column().Key("card-"+p.Manifest.ID).Style(s.Grow(1), s.MinWidth(0), s.Padding(16, 18), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Justify(s.SpaceBetween), s.Gap(14)).Children(func() {
 		// Top section: Title + Status Pill + ⋯ menu + single muted metadata line
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, p.Manifest.Title).FontSize(15).Bold().TextColor(t.Text)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(p.Manifest.Title).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 					if rec != nil && rec.Total > 0 {
 						pct := int(math.Round(float64(rec.RawScore) * 100 / float64(rec.Total)))
-						ui.Box(c).Padding(1, 8).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
-							ui.Textf(c, "%d/%d · %d%%", rec.RawScore, rec.Total, pct).FontSize(11).Bold().TextColor(wp.GreenFg)
+						ui.Box().Style(s.Padding(1, 8), s.Radius(999), s.Background(wp.GreenBg), s.NoShrink(true)).Children(func() {
+							ui.Textf("%d/%d · %d%%", rec.RawScore, rec.Total, pct).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(wp.GreenFg))
 						})
 					} else if hasAttempt {
-						ui.Box(c).Padding(1, 8).Radius(999).Background(wp.BlueBg).Shrink(0).Children(func() {
-							ui.Text(c, "In Progress").FontSize(11).Bold().TextColor(wp.BlueFg)
+						ui.Box().Style(s.Padding(1, 8), s.Radius(999), s.Background(wp.BlueBg), s.NoShrink(true)).Children(func() {
+							ui.Text("In Progress").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(wp.BlueFg))
 						})
 					}
 				})
 
-				moreBtn := ui.ButtonBase(c.Key("more-"+p.Manifest.ID)).Padding(3, 7).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
-				if moreBtn.Hovered() {
-					moreBtn.Background(wp.RowHover)
-				}
+				moreBtn := ui.ButtonBase().Key("more-"+p.Manifest.ID).Style(s.Padding(3, 7), s.Radius(6), s.Cursor(s.CursorPointer), s.NoShrink(true))
+				moreBtn.Style(s.Hover(s.Background(wp.RowHover)))
 				moreBtn.PopoverMenuButton(func(m *ui.Menu) {
 					if hasAttempt {
-						if m.Item("Reset Progress").Chosen() {
+						m.Item("Reset Progress").OnClick(func() {
 							a.ResetTest(p.Manifest.ID, p.Manifest.Title)
-						}
+						})
 					}
-					if m.Item("Remove Pack").Chosen() {
+					m.Item("Remove Pack").OnClick(func() {
 						_ = a.Packs.RemovePack(p.Manifest.ID)
 						a.RefreshInstalled()
 						a.ShowToast(fmt.Sprintf("Removed %s", p.Manifest.Title), false)
-					}
+					})
 				}).Children(func() {
-					ui.Text(c, "⋯").FontSize(15).Bold().TextColor(t.TextMuted)
+					ui.Text("⋯").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 				})
 			})
 
@@ -543,30 +519,29 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 				meta = append(meta, "Saved "+att.UpdatedAt.Local().Format("01-02 15:04"))
 			}
 			if len(meta) > 0 {
-				ui.Text(c, strings.Join(meta, "  ·  ")).FontSize(12).TextColor(t.TextMuted).FillWidth()
+				ui.Text(strings.Join(meta, "  ·  ")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 			}
 		})
 
 		// Bottom action bar: Primary Start + quiet section quick links (L/R/W) + Review
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
-			Padding(10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(wp.Divider).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(10, 0, 0, 0), s.BorderColor(wp.Divider), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 				if isReadingOnly {
 					startLbl := "Start"
 					if hasAttempt {
 						startLbl = "Continue"
 					}
-					if ui.PrimaryButton(c.Key("r-only-"+p.Manifest.ID), startLbl).Shrink(0).Clicked() {
+					ui.PrimaryButton(startLbl).Key("r-only-" + p.Manifest.ID).Style(s.NoShrink(true)).OnClick(func() {
 						a.OpenTest(p.Manifest.ID, "reading", "single")
-					}
+					})
 				} else {
 					startLbl := "Start Mock"
 					if hasAttempt {
 						startLbl = "Continue"
 					}
-					if ui.PrimaryButton(c.Key("full-"+p.Manifest.ID), startLbl).Shrink(0).Clicked() {
+					ui.PrimaryButton(startLbl).Key("full-" + p.Manifest.ID).Style(s.NoShrink(true)).OnClick(func() {
 						a.OpenTest(p.Manifest.ID, "listening", "full")
-					}
+					})
 					for _, sec := range []struct {
 						id, lbl string
 					}{
@@ -574,18 +549,14 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 						{"reading", "Reading"},
 						{"writing", "Writing"},
 					} {
-						sb := ui.ButtonBase(c.Key(sec.id+"-"+p.Manifest.ID)).Padding(5, 8).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
-						fg := t.TextMuted
-						if sb.Hovered() {
-							sb.Background(wp.RowHover)
-							fg = t.Text
-						}
+						sb := ui.ButtonBase().Key(sec.id+"-"+p.Manifest.ID).Style(s.Padding(5, 8), s.Radius(6), s.Cursor(s.CursorPointer), s.NoShrink(true))
+						sb.Style(s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(wp.RowHover), s.TextColor(s.Palette.Text)))
 						sb.Children(func() {
-							ui.Text(c, sec.lbl).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+							ui.Text(sec.lbl).Style(s.FontSize(12), s.FontWeight(500), s.SingleLine(true))
 						})
-						if sb.Clicked() {
+						sb.OnClick(func() {
 							a.OpenTest(p.Manifest.ID, sec.id, "single")
-						}
+						})
 					}
 				}
 			})
@@ -594,9 +565,9 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 			if isReadingOnly {
 				revTab = "reading"
 			}
-			if ui.Button(c.Key("rev-"+p.Manifest.ID), "Review").Shrink(0).Clicked() {
+			ui.Button("Review").Key("rev-" + p.Manifest.ID).Style(s.NoShrink(true)).OnClick(func() {
 				a.OpenResults(p.Manifest.ID, revTab)
-			}
+			})
 		})
 	})
 }

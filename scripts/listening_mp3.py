@@ -1,4 +1,4 @@
-"""Guard against a dangling bit-reservoir reference after an MP3 stream copy."""
+"""Check the start and end of staged listening MP3s before packaging."""
 
 from __future__ import annotations
 
@@ -109,6 +109,24 @@ def check_start(data: bytes) -> None:
         frame = _frame(data, frame.end)
 
 
+def _has_id3v1(data: bytes) -> bool:
+    # A TAG inside the last frame belongs to the audio. Only remove a
+    # complete 128-byte trailer starting exactly on a frame boundary.
+    end = len(data) - 128
+    if end <= 0 or not data.startswith(b"TAG", end):
+        return False
+    frame = _first_audio(data)
+    while frame.end < end:
+        frame = _frame(data, frame.end)
+    return frame.end == end
+
+
+def check_track(data: bytes) -> None:
+    check_start(data)
+    if _has_id3v1(data):
+        raise ValueError("trailing ID3v1 tag can hide the last MP3 frame during playback")
+
+
 def check_archive(archive: zipfile.ZipFile) -> None:
     """Check what will actually be distributed, including previously staged files."""
     audio = [entry for entry in archive.infolist() if entry.filename.lower().endswith(".mp3")]
@@ -116,7 +134,7 @@ def check_archive(archive: zipfile.ZipFile) -> None:
         raise ValueError(f"{archive.filename}: missing MP3 audio")
     for entry in audio:
         try:
-            check_start(archive.read(entry))
+            check_track(archive.read(entry))
         except ValueError as err:
             raise ValueError(f"{archive.filename}/{entry.filename}: {err}") from err
 
@@ -145,15 +163,28 @@ def _pcm_hash(path: Path) -> bytes:
 
 
 def repair_start(path: Path) -> bool:
-    """Atomically fix an empty first frame only if all decoded PCM stays identical."""
+    """Repair only the leading reservoir pointer of a stream-copy cut."""
+    return _repair(path, strip_id3v1=False)
+
+
+def prepare_track(path: Path) -> bool:
+    """Prepare a staging copy for gapless playback, verifying all decoded PCM."""
+    return _repair(path, strip_id3v1=True)
+
+
+def _repair(path: Path, *, strip_id3v1: bool) -> bool:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"expected a regular MP3 file: {path}")
     original = path.read_bytes()
     fixed = _fixed(original)
     check_start(fixed)
+    # go-mp3/pcm v0.4.0 can skip the last audio frame when an ID3v1
+    # trailer follows it. The playable length then disagrees with Len.
+    if strip_id3v1 and _has_id3v1(fixed):
+        fixed = fixed[:-128]
     if fixed is original:
         return False
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".mp3-start-") as directory:
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".mp3-check-") as directory:
         candidate = Path(directory) / "candidate.mp3"
         candidate.write_bytes(fixed)
         if _pcm_hash(path) != _pcm_hash(candidate):
@@ -167,7 +198,7 @@ def repair_start(path: Path) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fix", action="store_true", help="repair verified empty first frames in place")
+    parser.add_argument("--fix", action="store_true", help="repair empty first frames and strip trailing ID3v1 from staging copies")
     parser.add_argument("files", type=Path, nargs="+", help="MP3 files or pack archives to check")
     args = parser.parse_args()
     failures = repaired = 0
@@ -179,11 +210,11 @@ def main() -> None:
                 with zipfile.ZipFile(path) as archive:
                     check_archive(archive)
             elif args.fix:
-                if repair_start(path):
+                if prepare_track(path):
                     print(f"Repaired {path}")
                     repaired += 1
             else:
-                check_start(path.read_bytes())
+                check_track(path.read_bytes())
         except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as err:
             print(f"{path}: {err}")
             failures += 1

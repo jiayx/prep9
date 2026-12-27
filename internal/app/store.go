@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 )
@@ -58,9 +59,7 @@ type storeListItem struct {
 	Entry      pack.CatalogEntry
 }
 
-func (a *App) viewStore(c *ui.Context) {
-	t := c.Theme()
-
+func (a *App) viewStore() {
 	// Collect all packs & per-source counts
 	type sourceMeta struct {
 		url   string
@@ -159,119 +158,123 @@ func (a *App) viewStore(c *ui.Context) {
 		}
 	}
 
-	// Apply search, category, generic facets, and install-status filters
-	q := strings.ToLower(strings.TrimSpace(a.StoreSearch))
-	filtered := make([]storeListItem, 0, len(sourceFiltered))
-	for _, it := range sourceFiltered {
-		if a.StoreCategory != "All Categories" && strings.TrimSpace(it.Entry.Book) != a.StoreCategory {
-			continue
-		}
-		if len(a.StoreFacets) > 0 {
-			ef := entryFacets(it.Entry)
-			matched := true
-			for fk, want := range a.StoreFacets {
-				if want != "" && ef[fk] != want {
-					matched = false
-					break
+	matches := ui.NewMemoFunc(func() []storeListItem {
+		// Apply search, category, generic facets, and install-status filters
+		q := strings.ToLower(strings.TrimSpace(a.StoreSearch.Get()))
+		filtered := make([]storeListItem, 0, len(sourceFiltered))
+		for _, it := range sourceFiltered {
+			if a.StoreCategory != "All Categories" && strings.TrimSpace(it.Entry.Book) != a.StoreCategory {
+				continue
+			}
+			if len(a.StoreFacets) > 0 {
+				ef := entryFacets(it.Entry)
+				matched := true
+				for fk, want := range a.StoreFacets {
+					if want != "" && ef[fk] != want {
+						matched = false
+						break
+					}
+				}
+				if !matched {
+					continue
 				}
 			}
-			if !matched {
+			installed := a.IsInstalled(it.Entry.ID)
+			if a.StoreStatus == "installed" && !installed {
 				continue
 			}
-		}
-		installed := a.IsInstalled(it.Entry.ID)
-		if a.StoreStatus == "installed" && !installed {
-			continue
-		}
-		if a.StoreStatus == "not-installed" && installed {
-			continue
-		}
-		if q != "" {
-			hay := strings.ToLower(it.Entry.Title + " " + it.Entry.Book + " " + it.Entry.ID + " " + strings.Join(it.Entry.Tags, " "))
-			if !strings.Contains(hay, q) {
+			if a.StoreStatus == "not-installed" && installed {
 				continue
 			}
+			if q != "" {
+				hay := strings.ToLower(it.Entry.Title + " " + it.Entry.Book + " " + it.Entry.ID + " " + strings.Join(it.Entry.Tags, " "))
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			filtered = append(filtered, it)
 		}
-		filtered = append(filtered, it)
-	}
 
-	// Apply sorting
-	switch a.StoreSort {
-	case "Title A–Z":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return strings.ToLower(filtered[i].Entry.Title) < strings.ToLower(filtered[j].Entry.Title)
-		})
-	case "Title Z–A":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return strings.ToLower(filtered[i].Entry.Title) > strings.ToLower(filtered[j].Entry.Title)
-		})
-	case "Size ↑":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return filtered[i].Entry.SizeBytes < filtered[j].Entry.SizeBytes
-		})
-	case "Size ↓":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return filtered[i].Entry.SizeBytes > filtered[j].Entry.SizeBytes
-		})
-	case "Book / Part":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			bi, bj := strings.ToLower(filtered[i].Entry.Book), strings.ToLower(filtered[j].Entry.Book)
-			if bi != bj {
-				return bi < bj
-			}
-			if filtered[i].Entry.TestNumber != filtered[j].Entry.TestNumber {
-				return filtered[i].Entry.TestNumber < filtered[j].Entry.TestNumber
-			}
-			return strings.ToLower(filtered[i].Entry.Title) < strings.ToLower(filtered[j].Entry.Title)
-		})
-	}
+		// Apply sorting
+		switch a.StoreSort {
+		case "Title A–Z":
+			sort.SliceStable(filtered, func(i, j int) bool {
+				return strings.ToLower(filtered[i].Entry.Title) < strings.ToLower(filtered[j].Entry.Title)
+			})
+		case "Title Z–A":
+			sort.SliceStable(filtered, func(i, j int) bool {
+				return strings.ToLower(filtered[i].Entry.Title) > strings.ToLower(filtered[j].Entry.Title)
+			})
+		case "Size ↑":
+			sort.SliceStable(filtered, func(i, j int) bool {
+				return filtered[i].Entry.SizeBytes < filtered[j].Entry.SizeBytes
+			})
+		case "Size ↓":
+			sort.SliceStable(filtered, func(i, j int) bool {
+				return filtered[i].Entry.SizeBytes > filtered[j].Entry.SizeBytes
+			})
+		case "Book / Part":
+			sort.SliceStable(filtered, func(i, j int) bool {
+				bi, bj := strings.ToLower(filtered[i].Entry.Book), strings.ToLower(filtered[j].Entry.Book)
+				if bi != bj {
+					return bi < bj
+				}
+				if filtered[i].Entry.TestNumber != filtered[j].Entry.TestNumber {
+					return filtered[i].Entry.TestNumber < filtered[j].Entry.TestNumber
+				}
+				return strings.ToLower(filtered[i].Entry.Title) < strings.ToLower(filtered[j].Entry.Title)
+			})
+		}
 
+		return filtered
+	}, nil)
 	// 1. Unified Top Toolbar
-	wp := workspacePalette(c)
-	hasFilters := a.StoreSearch != "" || a.StoreCategory != "All Categories" || a.StoreStatus != "all" || a.StoreSourceURL != "" || len(a.StoreFacets) > 0
-	a.viewHomePage(c, "Pack Store", func() {
-		if len(allItems) > 0 {
-			ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
-				ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(wp.ChipFg)
-			})
-		}
-		if hasFilters {
-			clrBtn := ui.ButtonBase(c.Key("store-clear-filters")).Padding(2, 9).Radius(999).
-				Background(wp.BlueBg).Border(1, wp.BlueBdr).Cursor(ui.CursorPointer)
-			if clrBtn.Hovered() {
-				clrBtn.Background(wp.RowHover)
+	wp := workspacePalette()
+	hasFilters := a.StoreCategory != "All Categories" || a.StoreStatus != "all" || a.StoreSourceURL != "" || len(a.StoreFacets) > 0
+	a.viewHomePage("Pack Store", func() {
+		ui.Dynamic(func() {
+			filtered := matches.Get()
+			if len(allItems) > 0 {
+				ui.Box().Style(style.Padding(2, 9), style.Radius(999), style.Background(wp.ChipBg)).Children(func() {
+					ui.Textf("%d / %d", len(filtered), len(allItems)).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(wp.ChipFg))
+				})
 			}
-			clrBtn.Children(func() {
-				ui.Text(c, "Clear ×").FontSize(11.5).Bold().TextColor(wp.BlueFg)
-			})
-			if clrBtn.Clicked() {
-				a.StoreSearch = ""
-				a.StoreCategory = "All Categories"
-				a.StoreStatus = "all"
-				a.StoreSourceURL = ""
-				a.StoreFacets = map[string]string{}
+			if hasFilters || a.StoreSearch.Get() != "" {
+				clrBtn := ui.ButtonBase().Key("store-clear-filters").Style(style.Padding(2, 9), style.Radius(999), style.Background(wp.BlueBg), style.BorderWidth(1), style.BorderColor(wp.BlueBdr), style.Cursor(style.CursorPointer))
+				clrBtn.Style(style.Hover(style.Background(wp.RowHover)))
+				clrBtn.Children(func() {
+					ui.Text("Clear ×").Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
+				})
+				clrBtn.OnClick(func() {
+					a.StoreSearch.Set("")
+					a.page.Notify()
+					a.StoreCategory = "All Categories"
+					a.StoreStatus = "all"
+					a.StoreSourceURL = ""
+					a.StoreFacets = map[string]string{}
+				})
 			}
-		}
+		})
 	}, func() {
-		ui.TextInput(c.Key("store-search"), &a.StoreSearch).Placeholder("Search title, book, tags...").Width(220)
+		ui.TextInput(&a.StoreSearch).Placeholder("Search title, book, tags...").Key("store-search").Style(style.Width(220))
 		srcLbl := fmt.Sprintf("Sources (%d)", len(a.State.CatalogURLs))
-		if ui.Button(c.Key("toggle-sources"), srcLbl).Clicked() {
+		ui.Button(srcLbl).Key("toggle-sources").OnClick(func() {
 			a.StoreSourcesOpen = !a.StoreSourcesOpen
-		}
+			a.page.Notify()
+		})
 		refreshLbl := "Refresh"
 		if a.CatalogLoading {
 			refreshLbl = "Refreshing..."
 		}
-		if ui.Button(c.Key("cat-refresh"), refreshLbl).Disabled(a.CatalogLoading || len(a.State.CatalogURLs) == 0).Clicked() {
+		ui.Button(refreshLbl).Key("cat-refresh").Disabled(a.CatalogLoading || len(a.State.CatalogURLs) == 0).OnClick(func() {
 			a.RefreshCatalogs()
-		}
+		})
 	}, func() {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(18, 24, 24, 24).Gap(14).Children(func() {
-
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(18, 24, 24, 24), style.Gap(14)).Children(func() {
 			// 2. Filter & Sort Bar (when packs are loaded)
 			if len(sources) > 0 {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
+					ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8)).Children(func() {
 						// Source selector when multiple sources exist
 						if len(sources) > 1 {
 							srcOpts := make([]string, 0, len(sources)+1)
@@ -286,16 +289,19 @@ func (a *App) viewStore(c *ui.Context) {
 									curSrcLabel = lbl
 								}
 							}
-							if ui.Select(c.Key("store-src-sel"), &curSrcLabel, srcOpts).Width(190).Changed() {
-								a.StoreSourceURL = labelToURL[curSrcLabel]
+							sel := ui.NewSignal(curSrcLabel)
+							ui.Select(sel, srcOpts).Key("store-src-sel").Style(style.Width(190)).OnChange(func() {
+								a.StoreSourceURL = labelToURL[sel.Peek()]
 								a.StoreCategory = "All Categories"
 								a.StoreFacets = map[string]string{}
-							}
+								a.page.Notify()
+							})
 						}
 
 						// Category / Book dropdown
 						if len(categories) > 2 {
-							ui.Select(c.Key("store-cat-sel"), &a.StoreCategory, categories).Width(160)
+							category := ui.NewSignal(a.StoreCategory)
+							ui.Select(category, categories).Key("store-cat-sel").Style(style.Width(160)).OnChange(func() { a.StoreCategory = category.Peek(); a.page.Notify() })
 						}
 
 						// Generic data-driven facet dropdowns (e.g. Frequency, Month, or any custom catalog facet)
@@ -306,126 +312,122 @@ func (a *App) viewStore(c *ui.Context) {
 							if cur == "" {
 								cur = allLbl
 							}
-							if ui.Select(c.Key("store-facet-"+fk), &cur, opts).Width(130).Changed() {
-								if cur == allLbl {
+							sel := ui.NewSignal(cur)
+							ui.Select(sel, opts).Key("store-facet-" + fk).Style(style.Width(130)).OnChange(func() {
+								if sel.Peek() == allLbl {
 									delete(a.StoreFacets, fk)
 								} else {
-									a.StoreFacets[fk] = cur
+									a.StoreFacets[fk] = sel.Peek()
 								}
-							}
+								a.page.Notify()
+							})
 						}
 
 						// Install status segmented filter
-						if picked := viewSegmentedTabs(c, "sstat", a.StoreStatus, []segmentedTab{
+						viewSegmentedTabs("sstat", a.StoreStatus, []segmentedTab{
 							{ID: "all", Label: "All"},
 							{ID: "not-installed", Label: "Available"},
 							{ID: "installed", Label: "Installed"},
-						}, 12); picked != "" {
+						}, 12, func(picked string) {
 							a.StoreStatus = picked
-						}
+							a.page.Notify()
+						})
 					})
 
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "Sort:").FontSize(12).TextColor(t.TextMuted)
-						ui.Select(c.Key("store-sort-sel"), &a.StoreSort, []string{
+					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+						ui.Text("Sort:").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+						sortOrder := ui.NewSignal(a.StoreSort)
+						ui.Select(sortOrder, []string{
 							"Default",
 							"Title A–Z",
 							"Title Z–A",
 							"Size ↑",
 							"Size ↓",
 							"Book / Part",
-						}).Width(128)
+						}).Key("store-sort-sel").
+							Style(style.Width(128)).OnChange(func() { a.StoreSort = sortOrder.Peek(); a.page.Notify() })
 					})
 				})
 			}
 
-			// 3. Virtualized Compact Pack List (120fps even with 1,000+ packs!)
-			if len(filtered) == 0 {
-				ui.Column(c).FillWidth().Grow(1).Center().Background(t.Surface).Radius(12).Border(1, t.Border).Padding(40).Gap(10).Children(func() {
-					if len(allItems) == 0 {
-						ui.Text(c, "No Catalog Packs Loaded").FontSize(16).Bold().TextColor(t.Text)
-						ui.Text(c, "Subscribe to a catalog.json URL or local path to browse and download test packs.").FontSize(13).TextColor(t.TextMuted)
-						if ui.PrimaryButton(c.Key("empty-add-src"), "+ Add Catalog Source").Clicked() {
-							a.StoreSourcesOpen = true
+			ui.Dynamic(func() {
+				filtered := matches.Get()
+				if len(filtered) == 0 {
+					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Surface), style.Radius(12), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(40), style.Gap(10)).Children(func() {
+						if len(allItems) == 0 {
+							ui.Text("No Catalog Packs Loaded").Style(style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+							ui.Text("Subscribe to a catalog.json URL or local path to browse and download test packs.").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+							ui.PrimaryButton("+ Add Catalog Source").Key("empty-add-src").OnClick(func() {
+								a.StoreSourcesOpen = true
+								a.page.Notify()
+							})
+						} else {
+							ui.Text("No Matching Packs").Style(style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+							ui.Text("Try clearing your search query or changing the category/status filter.").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 						}
-					} else {
-						ui.Text(c, "No Matching Packs").FontSize(16).Bold().TextColor(t.Text)
-						ui.Text(c, "Try clearing your search query or changing the category/status filter.").FontSize(13).TextColor(t.TextMuted)
-					}
-				})
-			} else {
-				a.StoreListState.Key = func(row int) any {
-					if row >= 0 && row < len(filtered) {
-						return filtered[row].SourceURL + "|" + filtered[row].Entry.ID
-					}
-					return row
+					})
+				} else {
+					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(style.Palette.Surface), style.Radius(12), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(func() {
+						key := func(it storeListItem) string { return it.SourceURL + "|" + it.Entry.ID }
+						last := key(filtered[len(filtered)-1])
+						ui.List(filtered, key, func(item storeListItem, _ ui.ListRow) {
+							ui.Dynamic(func() {
+								a.downloads.Get()
+								a.viewStoreCompactRow(item, key(item) != last)
+							})
+						}).EstimatedRowHeight(68).Key("store-vlist").TrackScroll(a.StoreScroll).Style(style.Width(style.Fill), style.Height(style.Fill))
+					})
 				}
-
-				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Background(t.Surface).Radius(12).Border(1, t.Border).Clip().Children(func() {
-					ui.List(c.Key("store-vlist"), &a.StoreListState, len(filtered), func(i int) {
-						a.viewStoreCompactRow(c, filtered[i], i < len(filtered)-1)
-					}).Fill()
-				})
-			}
+			})
 		})
 	})
 
 	if a.StoreSourcesOpen {
-		a.viewSourcesModal(c)
+		a.viewSourcesModal()
 	}
 }
 
-func (a *App) viewSourcesModal(c *ui.Context) {
-	t := c.Theme()
-	wp := workspacePalette(c)
-	if c.Shortcut(0, ui.KeyEscape) {
-		a.StoreSourcesOpen = false
-		return
-	}
+func (a *App) viewSourcesModal() {
+	wp := workspacePalette()
+	dismiss := func() { a.StoreSourcesOpen = false; a.page.Notify() }
+	ui.Shortcut(0, ui.KeyEscape, dismiss)
 
-	ui.Overlay(c, func() {
+	ui.Overlay(func() {
 		// Soft dimmed backdrop; clicking outside closes modal cleanly
-		backdrop := ui.Box(c.Key("src-modal-bg")).Fill().Background(ui.RGBA(15, 23, 42, 0.42)).Center()
+		backdrop := ui.Box().Key("src-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGBA(15, 23, 42, 0.42)), style.Align(style.Center), style.Justify(style.Center))
 		backdrop.Children(func() {
 			// Stop click propagation by rendering sheet inside backdrop
-			sheet := ui.Column(c.Key("src-modal-sheet")).Width(540).MaxWidthPercent(90).
-				Background(t.Surface).Radius(14).Border(1, t.Border).
-				Shadow(0, 16, 40, 0, ui.RGBA(15, 23, 42, 0.28))
+			sheet := ui.Column().Key("src-modal-sheet").Style(style.Width(540), style.MaxWidth(style.Percent(90)), style.Background(style.Palette.Surface), style.Radius(14), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: 0, Color: style.RGBA(15, 23, 42, 0.28)}))
 
 			sheet.Children(func() {
 				// Header
-				ui.Row(c).FillWidth().Padding(16, 20).BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider).
-					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, "Catalog Sources").FontSize(16).Bold().TextColor(t.Text)
-						ui.Text(c, "Subscribe to remote or local catalog.json feeds.").FontSize(12).TextColor(t.TextMuted)
+				ui.Row().Style(style.Width(style.Fill), style.Padding(16, 20), style.BorderColor(wp.Divider), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+					ui.Column().Style(style.Gap(2)).Children(func() {
+						ui.Text("Catalog Sources").Style(style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+						ui.Text("Subscribe to remote or local catalog.json feeds.").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
-					closeBtn := ui.ButtonBase(c.Key("src-modal-close")).Width(28).Height(28).Radius(6).Cursor(ui.CursorPointer)
-					if closeBtn.Hovered() {
-						closeBtn.Background(t.SurfaceHover)
-					}
+					closeBtn := ui.ButtonBase().Key("src-modal-close").Style(style.Width(28), style.Height(28), style.Radius(6), style.Cursor(style.CursorPointer))
+					closeBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 					closeBtn.Children(func() {
-						ui.Text(c, "×").FontSize(16).TextColor(t.TextMuted)
+						ui.Text("×").Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
 					})
-					if closeBtn.Clicked() {
-						a.StoreSourcesOpen = false
-					}
+					closeBtn.OnClick(dismiss)
 				})
 
 				// Source List Body
 				if len(a.State.CatalogURLs) == 0 {
-					ui.Column(c).FillWidth().Padding(28, 20).Center().Gap(4).Children(func() {
-						ui.Text(c, "No sources subscribed yet").FontSize(13.5).Bold().TextColor(t.Text)
-						ui.Text(c, "Add a catalog.json URL or local file path below to get started.").FontSize(12).TextColor(t.TextMuted)
+					ui.Column().Style(style.Width(style.Fill), style.Padding(28, 20), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
+						ui.Text("No sources subscribed yet").Style(style.FontSize(13.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+						ui.Text("Add a catalog.json URL or local file path below to get started.").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
 				} else {
-					ui.Scroll(c.Key("src-modal-list")).FillWidth().MaxHeight(300).Children(func() {
-						ui.Column(c).FillWidth().Children(func() {
+					ui.ScrollView().Key("src-modal-list").Style(style.Width(style.Fill), style.MaxHeight(300)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill)).Children(func() {
 							for i, u := range a.State.CatalogURLs {
 								errMsg := a.CatalogErrors[u]
-								dotColor := ui.Hex("#16a34a")
+								dotColor := style.Hex("#16a34a")
 								if errMsg != "" {
-									dotColor = ui.Hex("#dc2626")
+									dotColor = style.Hex("#dc2626")
 								}
 								title := u
 								packCount := 0
@@ -435,68 +437,64 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 									}
 									packCount = len(cat.Packs)
 								}
-								itemCol := ui.Column(c.Key("msrc-"+u)).FillWidth().Padding(12, 22, 12, 20).Gap(8)
+								itemCol := ui.Column().Key("msrc-"+u).Style(style.Width(style.Fill), style.Padding(12, 22, 12, 20), style.Gap(8))
 								if i < len(a.State.CatalogURLs)-1 {
-									itemCol.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+									itemCol.Style(style.BorderWidth(0, 0, 1, 0), style.BorderColor(wp.Divider))
 								}
 								errExpanded := errMsg != "" && a.ExpandedSourceErrURL == u
 								itemCol.Children(func() {
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-										ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
-											ui.Box(c).Width(7).Height(7).Radius(999).Background(dotColor).Shrink(0)
-											ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-												ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-													ui.Text(c, title).FontSize(13.5).Bold().TextColor(t.Text)
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12)).Children(func() {
+										ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(10)).Children(func() {
+											ui.Box().Style(style.Width(7), style.Height(7), style.Radius(999), style.Background(dotColor), style.NoShrink(true))
+											ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+												ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+													ui.Text(title).Style(style.FontSize(13.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 													if errMsg == "" {
-														ui.Box(c).Padding(1, 7).Radius(999).Background(wp.ChipBg).Shrink(0).Children(func() {
-															ui.Textf(c, "%d packs", packCount).FontSize(10.5).TextColor(wp.ChipFg)
+														ui.Box().Style(style.Padding(1, 7), style.Radius(999), style.Background(wp.ChipBg), style.NoShrink(true)).Children(func() {
+															ui.Textf("%d packs", packCount).Style(style.FontSize(10.5), style.TextColor(wp.ChipFg))
 														})
 													} else {
 														badgeLbl := "! Error ▾"
 														if errExpanded {
 															badgeLbl = "! Error ▴"
 														}
-														errBadge := ui.ButtonBase(c.Key("src-err-btn-"+u)).Padding(2, 8).Radius(999).
-															Background(wp.RedBg).Border(1, wp.RedBdr).Cursor(ui.CursorPointer).Shrink(0)
+														errBadge := ui.ButtonBase().Key("src-err-btn-"+u).Style(style.Padding(2, 8), style.Radius(999), style.Background(wp.RedBg), style.BorderWidth(1), style.BorderColor(wp.RedBdr), style.Cursor(style.CursorPointer), style.NoShrink(true))
 														errBadge.Children(func() {
-															ui.Text(c, badgeLbl).FontSize(10.5).Bold().TextColor(wp.RedFg)
+															ui.Text(badgeLbl).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.RedFg))
 														})
-														if errBadge.Clicked() {
+														errBadge.OnClick(func() {
+															a.page.Notify()
 															if errExpanded {
 																a.ExpandedSourceErrURL = ""
 															} else {
 																a.ExpandedSourceErrURL = u
 															}
-														}
+														})
 													}
 												})
 												if title != u {
-													ui.Text(c, u).FontSize(11).TextColor(t.TextMuted).FillWidth()
+													ui.Text(u).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
 												}
 											})
 										})
 
-										rmBtn := ui.ButtonBase(c.Key("rm-src-"+u)).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
-										rmFg := t.TextMuted
-										if rmBtn.Hovered() {
-											rmBtn.Background(wp.RedBg)
-											rmFg = wp.RedFg
-										}
+										rmBtn := ui.ButtonBase().Key("rm-src-"+u).Style(style.Padding(4, 10), style.Radius(6), style.Cursor(style.CursorPointer), style.NoShrink(true))
+										rmBtn.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(wp.RedBg), style.TextColor(wp.RedFg)))
 										rmBtn.Children(func() {
-											ui.Text(c, "Remove").FontSize(12).TextColor(rmFg)
+											ui.Text("Remove").Style(style.FontSize(12))
 										})
-										if rmBtn.Clicked() {
+										rmBtn.OnClick(func() {
+											a.page.Notify()
 											if a.ExpandedSourceErrURL == u {
 												a.ExpandedSourceErrURL = ""
 											}
 											a.RemoveCatalogURL(u)
-										}
+										})
 									})
 
 									if errExpanded {
-										ui.Box(c.Key("src-err-box-"+u)).FillWidth().Padding(8, 10).Radius(6).
-											Background(wp.RedBg).Border(1, wp.RedBdr).Children(func() {
-											ui.Text(c, errMsg).FontSize(11.5).TextColor(wp.RedFg).LineHeight(1.45).FillWidth()
+										ui.Box().Key("src-err-box-"+u).Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(6), style.Background(wp.RedBg), style.BorderWidth(1), style.BorderColor(wp.RedBdr)).Children(func() {
+											ui.Text(errMsg).Style(style.FontSize(11.5), style.TextColor(wp.RedFg), style.LineHeight(1.45), style.Width(style.Fill))
 										})
 									}
 								})
@@ -506,27 +504,23 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 				}
 
 				// Footer: Add Source Input
-				ui.Row(c).FillWidth().Padding(14, 20).Background(wp.SubtleBg).
-					BorderWidth(1, 0, 0, 0).BorderColor(wp.Divider).Radius(0, 0, 14, 14).
-					AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.TextInput(c.Key("cat-url-input"), &a.CatalogURLInput).
-						Placeholder("https://.../catalog.json or /path/to/catalog.json").Grow(1)
-					if ui.PrimaryButton(c.Key("cat-add"), "Add Source").Clicked() {
-						a.AddCatalogURL(a.CatalogURLInput)
-					}
+				ui.Row().Style(style.Width(style.Fill), style.Padding(14, 20), style.Background(wp.SubtleBg), style.BorderColor(wp.Divider), style.Align(style.Center), style.Gap(8), style.BorderWidth(1, 0, 0, 0), style.Radius(0, 0, 14, 14)).Children(func() {
+					ui.TextInput(&a.CatalogURLInput).
+						Placeholder("https://.../catalog.json or /path/to/catalog.json").Key("cat-url-input").
+						Style(style.Grow(1))
+					ui.PrimaryButton("Add Source").Key("cat-add").OnClick(func() {
+						a.AddCatalogURL(a.CatalogURLInput.Peek())
+					})
 				})
 			})
 
-			if backdrop.Clicked() && !sheet.Hovered() {
-				a.StoreSourcesOpen = false
-			}
+			sheet.OnPressOutside(dismiss)
 		})
 	})
 }
 
-func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider bool) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewStoreCompactRow(item storeListItem, withDivider bool) {
+	wp := workspacePalette()
 	entry := item.Entry
 	inst := a.InstalledByID(entry.ID)
 	installed := inst != nil
@@ -544,23 +538,21 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 	}
 	a.dlMu.Unlock()
 
-	row := ui.Row(c.Key("srow-"+entry.ID)).FillWidth().Padding(11, 22, 11, 16).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(14)
+	row := ui.Row().Key("srow-"+entry.ID).Style(style.Width(style.Fill), style.Padding(11, 22, 11, 16), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(14))
 	if withDivider {
-		row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
+		row.Style(style.BorderWidth(0, 0, 1, 0), style.BorderColor(wp.Divider))
 	}
-	if row.Hovered() {
-		row.Background(wp.RowHover)
-	}
+	row.Style(style.Hover(style.Background(wp.RowHover)))
 
 	row.Children(func() {
 		// Left: Title + single compact metadata line
 		dlErrExpanded := dlErr != "" && !active && a.ExpandedDownloadErrID == entry.ID
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, entry.Title).FontSize(14).Bold().TextColor(t.Text)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(entry.Title).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 				if installed {
-					ui.Box(c).Padding(1, 7).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
-						ui.Text(c, "Installed").FontSize(10.5).Bold().TextColor(wp.GreenFg)
+					ui.Box().Style(style.Padding(1, 7), style.Radius(999), style.Background(wp.GreenBg), style.NoShrink(true)).Children(func() {
+						ui.Text("Installed").Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
 					})
 				}
 				if dlErr != "" && !active {
@@ -568,18 +560,18 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 					if dlErrExpanded {
 						lbl = "! Failed ▴"
 					}
-					eb := ui.ButtonBase(c.Key("dl-err-btn-"+entry.ID)).Padding(1, 7).Radius(999).
-						Background(wp.RedBg).Border(1, wp.RedBdr).Cursor(ui.CursorPointer).Shrink(0)
+					eb := ui.ButtonBase().Key("dl-err-btn-"+entry.ID).Style(style.Padding(1, 7), style.Radius(999), style.Background(wp.RedBg), style.BorderWidth(1), style.BorderColor(wp.RedBdr), style.Cursor(style.CursorPointer), style.NoShrink(true))
 					eb.Children(func() {
-						ui.Text(c, lbl).FontSize(10.5).Bold().TextColor(wp.RedFg)
+						ui.Text(lbl).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.RedFg))
 					})
-					if eb.Clicked() {
+					eb.OnClick(func() {
+						a.downloads.Notify()
 						if dlErrExpanded {
 							a.ExpandedDownloadErrID = ""
 						} else {
 							a.ExpandedDownloadErrID = entry.ID
 						}
-					}
+					})
 				}
 			})
 
@@ -596,40 +588,39 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 				}
 				metaParts = append(metaParts, tag)
 			}
-			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11.5).TextColor(t.TextMuted).FillWidth()
+			ui.Text(strings.Join(metaParts, " · ")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
 
 			if dlErrExpanded {
-				ui.Box(c.Key("dl-err-box-"+entry.ID)).FillWidth().Padding(6, 9).Radius(6).
-					Background(wp.RedBg).Border(1, wp.RedBdr).Children(func() {
-					ui.Text(c, dlErr).FontSize(11).TextColor(wp.RedFg).LineHeight(1.4).FillWidth()
+				ui.Box().Key("dl-err-box-"+entry.ID).Style(style.Width(style.Fill), style.Padding(6, 9), style.Radius(6), style.Background(wp.RedBg), style.BorderWidth(1), style.BorderColor(wp.RedBdr)).Children(func() {
+					ui.Text(dlErr).Style(style.FontSize(11), style.TextColor(wp.RedFg), style.LineHeight(1.4), style.Width(style.Fill))
 				})
 			}
 		})
 
 		// Right: Compact progress or action buttons
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			if active {
 				pct := 0.0
 				if total > 0 {
 					pct = float64(done) / float64(total)
 				}
-				ui.Progress(c, pct).Width(110)
-				ui.Textf(c, "%.0f%%", pct*100).FontSize(11).TextColor(t.TextMuted).Width(32)
+				ui.ProgressBar(pct).Style(style.Width(110))
+				ui.Textf("%.0f%%", pct*100).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(32))
 			} else if installed {
-				if ui.PrimaryButton(c.Key("open-"+entry.ID), "Open").Clicked() {
+				ui.PrimaryButton("Open").Key("open-" + entry.ID).OnClick(func() {
 					if entry.Kind == "reading-passage" || entry.Kind == "reading-only" {
 						a.OpenTest(entry.ID, "reading", "single")
 					} else {
 						a.OpenTest(entry.ID, "listening", "full")
 					}
-				}
-				if ui.Button(c.Key("redl-"+entry.ID), "Re-download").Clicked() {
+				})
+				ui.Button("Re-download").Key("redl-" + entry.ID).OnClick(func() {
 					a.StartDownload(entry)
-				}
+				})
 			} else {
-				if ui.Button(c.Key("dl-"+entry.ID), "Download").Clicked() {
+				ui.Button("Download").Key("dl-" + entry.ID).OnClick(func() {
 					a.StartDownload(entry)
-				}
+				})
 			}
 		})
 	})

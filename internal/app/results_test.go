@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
 )
@@ -88,7 +88,7 @@ func TestBuildReviewHighlightedSpans_EvidenceQuotes(t *testing.T) {
 	if len(m0) != 2 || len(q0) != 1 || q0[0] != 27 {
 		t.Fatalf("expected 2 matches for Q27 in para 0, got matches=%+v qNums=%v", m0, q0)
 	}
-	spans, hits := buildReviewHighlightedSpans(paras[0].Text, 15.5, ui.Hex("#0f172a"), nil, m0, 27)
+	spans, hits := buildReviewHighlightedSpans(paras[0].Text, 15.5, s.Hex("#0f172a"), nil, m0, 27)
 	hasBadge := false
 	for _, sp := range spans {
 		if sp.Text == " Q27 " {
@@ -158,6 +158,31 @@ func TestLocateListeningQuestions_AndQuotedExplanation(t *testing.T) {
 	}
 }
 
+func TestListeningFocusIncludesQuotedReply(t *testing.T) {
+	lines := []pack.TranscriptLine{
+		{Kind: pack.TranscriptExample, Text: "Yes, it was fascinating."},
+		{Text: "How about biology?"},
+		{Text: "Yes, it was fascinating. We should talk about history next."},
+	}
+	details := []scoring.QuestionResult{
+		{Number: 22, CorrectAnswers: []string{"G"}, Explanation: `One asks "How about biology?" The other says "Yes, it was fascinating." Then they "talk about history next."`},
+		{Number: 23, CorrectAnswers: []string{"C"}, Explanation: `They "talk about history".`},
+	}
+	anchors, numbers, owners, badges := locateListeningQuestions(lines, details, 21, 30, 22)
+	if anchors[22].LineIdx != 1 || len(badges[1][0]) != 1 || len(badges[2]) != 1 ||
+		len(numbers[2]) != 1 || numbers[2][0] != 23 {
+		t.Fatalf("reply changed navigation: %v %v %v", anchors, numbers, badges)
+	}
+	if len(owners[0]) != 0 || owners[2][0] != 22 || owners[2][3] != 22 ||
+		owners[2][4] != 0 || owners[2][6] != 23 || owners[2][9] != 0 {
+		t.Fatalf("unexpected reply or next-question highlights: %v", owners)
+	}
+	_, _, owners, _ = locateListeningQuestions(lines, details, 21, 30, 23)
+	if owners[2][0] != 0 || owners[2][6] != 23 {
+		t.Fatalf("focus change left stale highlights: %v", owners)
+	}
+}
+
 func TestLocateListeningQuestions_SharedMultiPair(t *testing.T) {
 	// Reproduces cam15-t2 Part 3 Q23 & Q24 where Line 0 contains "both" and Q23 holds both evidence quotes
 	lines := []pack.TranscriptLine{
@@ -181,6 +206,19 @@ func TestLocateListeningQuestions_SharedMultiPair(t *testing.T) {
 	anchors, _, _, _ := locateListeningQuestions(lines, details, 21, 30, 24)
 	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
 		t.Fatalf("expected Q23->Line 1 and Q24->Line 2 (not Line 0), got %+v", anchors)
+	}
+
+	details[1].Explanation = details[0].Explanation
+	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30, 24)
+	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
+		t.Fatalf("repeated explanations should still locate distinct evidence, got %+v", anchors)
+	}
+
+	// Adjacent groups can both have the answer set B, C.
+	details[1].Options = []pack.QuestionOption{{Value: "B", Label: "A different choice"}}
+	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30, 24)
+	if anchors[24].LineIdx != 1 {
+		t.Fatalf("inherited evidence from an unrelated group: %+v", anchors)
 	}
 }
 

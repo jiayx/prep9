@@ -111,16 +111,8 @@ func (a *App) ExportBackupDialog() {
 
 func (a *App) ImportBackupDialog() {
 	pickBrowserFile(".json", func(_ string, data []byte) {
-		err := a.State.ImportBytes(data)
 		if a.Window != nil {
-			a.Window.Update(func() {
-				if err != nil {
-					a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
-				} else {
-					a.RefreshCatalogs()
-					a.ShowToast("Backup restored successfully", false)
-				}
-			})
+			a.Window.Update(func() { a.restoreBackup(a.State.ImportBytes(data)) })
 		}
 	})
 }

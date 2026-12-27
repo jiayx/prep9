@@ -56,19 +56,19 @@ type App struct {
 
 	// Library & Store state
 	Installed             []pack.InstalledPack
-	CatalogURLInput       string
+	CatalogURLInput       ui.Signal[string]
 	Catalogs              map[string]*pack.Catalog
 	CatalogErrors         map[string]string
 	CatalogLoading        bool
-	SearchQuery           string
+	SearchQuery           ui.Signal[string]
 	LibraryStatus         string // "all" | "practiced" | "unstarted"
 	LibraryPart           string // "All Parts" | "P1" | "P2" | "P3" | "Full"
 	LibraryCompact        bool
 	OverviewFilter        string // "all" | "reading" | "listening"
 	OverviewTypeFilter    string // "all" | "reading" | "listening"
-	VocabSearch           string
+	VocabSearch           ui.Signal[string]
 	VocabFilter           string // "all" | "learning" | "mastered"
-	StoreSearch           string
+	StoreSearch           ui.Signal[string]
 	StoreSourceURL        string            // "" = All sources
 	StoreCategory         string            // "All Categories" or specific Book
 	StoreFacets           map[string]string // Generic facetKey -> selected value (empty = All)
@@ -77,30 +77,30 @@ type App struct {
 	StoreSourcesOpen      bool
 	ExpandedSourceErrURL  string
 	ExpandedDownloadErrID string
-	StoreListState        ui.ListState
+	StoreScroll           *ui.ScrollState
 	ToastMsg              string
 	ToastIsErr            bool
-	ToastUntil            time.Time
-	ConfirmResetPackID    string
+
+	ConfirmResetPackID string
 
 	dlMu      sync.Mutex
 	Downloads map[string]*DownloadProgress
 
 	// Active Exam / Results state
-	ActiveTest              *pack.IeltsTest
-	ActiveTimings           pack.TestTimings
-	ActiveSection           string // "listening" | "reading" | "writing"
-	ExamMode                string // "full" | "single"
-	ActivePart              int
-	PlayingPart             int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
-	ActiveQuestion          int
-	ShowExactSec            bool
-	ExamPaused              bool
-	SidebarOpen             bool
-	SplitPct                float32
-	ReviewSplitPct          float32
-	Scrubbing               bool
-	ScrubPos                float64
+	ActiveTest     *pack.IeltsTest
+	ActiveTimings  pack.TestTimings
+	ActiveSection  string // "listening" | "reading" | "writing"
+	ExamMode       string // "full" | "single"
+	ActivePart     int
+	PlayingPart    int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
+	ActiveQuestion int
+	ShowExactSec   bool
+	ExamPaused     bool
+	SidebarOpen    bool
+	SplitPct       *ui.Signal[float32]
+	ReviewSplitPct *ui.Signal[float32]
+	Scrubbing      bool
+
 	ScrubWasPlaying         bool
 	NotesOpen               bool
 	LightboxImageURL        string
@@ -113,25 +113,31 @@ type App struct {
 	ReviewPart              int
 	ReviewReadingPart       int
 	HighlightKeywords       bool
-	ShowInstructions        bool
-	ShowExamples            bool
+	ShowInstructions        *ui.Signal[bool]
+	ShowExamples            *ui.Signal[bool]
+	FollowTranscript        *ui.Signal[bool]
 	ReviewWrongOnly         bool
 	ReviewFocusQ            int
 	ReviewScrollPassageQ    int
 	ReviewScrollTranscriptQ int
 	ReviewScrollCardQ       int
 	AnnUI                   AnnotationUI
-	HeadingDrag             *HeadingDrag
-	headingDropRects        map[int]ui.Rect
-	ReadingLeftScroll       ui.ScrollState
-	ReadingRightScroll      ui.ScrollState
-	ListeningScroll         ui.ScrollState
-	LibraryScroll           ui.ScrollState
-	OverviewScroll          ui.ScrollState
-	VocabScroll             ui.ScrollState
 
-	// Timer tick tracking
-	lastTick time.Time
+	ReadingLeftScroll  *ui.ScrollState
+	ReadingRightScroll *ui.ScrollState
+	ListeningScroll    *ui.ScrollState
+	LibraryScroll      *ui.ScrollState
+	OverviewScroll     *ui.ScrollState
+	VocabScroll        *ui.ScrollState
+
+	// Structural changes and live values have separate subscribers. Audio
+	// frames, timer ticks and text edits must leave the page and focus intact.
+	page, toast, catalog, downloads, examTime, answers, menus ui.Signal[struct{}]
+	playback                                                  *ui.Signal[playbackState]
+	playTime                                                  *ui.Signal[float64]
+	narrowHome                                                *ui.Memo[bool]
+	audioLoop                                                 *ui.FrameLoop
+	reviewTextScroll, reviewCardsScroll                       *ui.ScrollState
 
 	// Decoded image cache (path -> ImageSource)
 	imgCache map[string]ui.ImageSource
@@ -142,6 +148,17 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		Packs:              packs,
 		State:              st,
 		Audio:              player.New(),
+		playback:           ui.NewSignal(playbackState{speed: 1}),
+		playTime:           ui.NewSignal(0.0),
+		ReadingLeftScroll:  ui.NewScrollState(),
+		ReadingRightScroll: ui.NewScrollState(),
+		ListeningScroll:    ui.NewScrollState(),
+		OverviewScroll:     ui.NewScrollState(),
+		LibraryScroll:      ui.NewScrollState(),
+		StoreScroll:        ui.NewScrollState(),
+		VocabScroll:        ui.NewScrollState(),
+		reviewTextScroll:   ui.NewScrollState(),
+		reviewCardsScroll:  ui.NewScrollState(),
 		Screen:             ScreenHome,
 		HomeTab:            string(HomeTabLibrary),
 		Catalogs:           map[string]*pack.Catalog{},
@@ -156,8 +173,8 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		StoreFacets:        map[string]string{},
 		StoreStatus:        "all",
 		StoreSort:          "Default",
-		SplitPct:           50,
-		ReviewSplitPct:     60,
+		SplitPct:           ui.NewSignal(float32(50)),
+		ReviewSplitPct:     ui.NewSignal(float32(60)),
 		ActivePart:         1,
 		PlayingPart:        1,
 		ActiveQuestion:     1,
@@ -166,8 +183,9 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		ReviewPart:         1,
 		ReviewReadingPart:  1,
 		HighlightKeywords:  true,
-		ShowInstructions:   true,
-		ShowExamples:       true,
+		ShowInstructions:   ui.NewSignal(true),
+		ShowExamples:       ui.NewSignal(true),
+		FollowTranscript:   ui.NewSignal(true),
 		imgCache:           map[string]ui.ImageSource{},
 	}
 	a.RefreshInstalled()
@@ -178,6 +196,7 @@ func (a *App) RefreshInstalled() {
 	list, err := a.Packs.ListInstalled()
 	if err == nil {
 		a.Installed = list
+		a.catalog.Notify()
 	}
 }
 
@@ -194,17 +213,16 @@ func (a *App) IsInstalled(packID string) bool {
 	return a.InstalledByID(packID) != nil
 }
 
-func (a *App) invalidate() {
+func (a *App) postDownloadProgress() {
 	if a.Window != nil {
-		a.Window.Update(func() {})
+		a.Window.Update(a.downloads.Notify)
 	}
 }
 
 func (a *App) ShowToast(msg string, isErr bool) {
 	a.ToastMsg = msg
 	a.ToastIsErr = isErr
-	a.ToastUntil = time.Now().Add(3500 * time.Millisecond)
-	a.invalidate()
+	a.toast.Notify()
 }
 
 func (a *App) ImportLocalZip(zipPath string) {
@@ -215,6 +233,17 @@ func (a *App) ImportLocalZip(zipPath string) {
 	}
 	a.RefreshInstalled()
 	a.ShowToast(fmt.Sprintf("Installed %s", p.Manifest.Title), false)
+}
+
+func (a *App) restoreBackup(err error) {
+	if err != nil {
+		a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
+		return
+	}
+	ui.Current().SetTheme(appThemeFor(a.State.Settings.Theme))
+	a.RefreshCatalogs()
+	a.page.Notify()
+	a.ShowToast("Backup restored successfully", false)
 }
 
 func (a *App) AddCatalogURL(rawURL string) {
@@ -230,7 +259,7 @@ func (a *App) AddCatalogURL(rawURL string) {
 	}
 	a.State.CatalogURLs = append(a.State.CatalogURLs, u)
 	_ = a.State.Save()
-	a.CatalogURLInput = ""
+	a.CatalogURLInput.Set("")
 	a.RefreshCatalogs()
 }
 
@@ -244,6 +273,7 @@ func (a *App) RemoveCatalogURL(u string) {
 	a.State.CatalogURLs = next
 	delete(a.Catalogs, u)
 	delete(a.CatalogErrors, u)
+	a.catalog.Notify()
 	_ = a.State.Save()
 }
 
@@ -253,6 +283,7 @@ func (a *App) RefreshCatalogs() {
 		return
 	}
 	a.CatalogLoading = true
+	a.catalog.Notify()
 	go func() {
 		cats := map[string]*pack.Catalog{}
 		errs := map[string]string{}
@@ -269,6 +300,7 @@ func (a *App) RefreshCatalogs() {
 				a.Catalogs = cats
 				a.CatalogErrors = errs
 				a.CatalogLoading = false
+				a.catalog.Notify()
 			})
 		}
 	}()
@@ -283,6 +315,7 @@ func (a *App) StartDownload(entry pack.CatalogEntry) {
 	dp := &DownloadProgress{Active: true, Total: entry.SizeBytes}
 	a.Downloads[entry.ID] = dp
 	a.dlMu.Unlock()
+	a.downloads.Notify()
 
 	go func() {
 		lastPush := time.Now()
@@ -295,7 +328,7 @@ func (a *App) StartDownload(entry pack.CatalogEntry) {
 			a.dlMu.Unlock()
 			if time.Since(lastPush) >= 80*time.Millisecond {
 				lastPush = time.Now()
-				a.invalidate()
+				a.postDownloadProgress()
 			}
 		})
 		a.dlMu.Lock()
@@ -334,7 +367,7 @@ func (a *App) OpenTest(packID, section, mode string) {
 	a.ActivePart = 1
 	a.PlayingPart = 1
 	a.ActiveQuestion = 1
-	a.Scrubbing = false
+	a.Scrubbing, a.ScrubWasPlaying = false, false
 	a.NotesOpen = false
 	a.LightboxImageURL = ""
 	a.OptionsOpen = false
@@ -342,8 +375,8 @@ func (a *App) OpenTest(packID, section, mode string) {
 	a.ConfirmSubmit = false
 	a.ConfirmResetPackID = ""
 	a.AnnUI.Reset()
-	a.HeadingDrag = nil
-	a.lastTick = time.Now()
+
+	a.ExamPaused = false
 	lSec, rSec, wSec := a.computeSectionDurations(t)
 	a.State.GetOrCreateAttemptWithDurations(t.ID, lSec, rSec, wSec)
 	a.Audio.Close()
@@ -351,6 +384,8 @@ func (a *App) OpenTest(packID, section, mode string) {
 		a.loadPartAudio(1)
 	}
 	a.Screen = ScreenExam
+	a.syncPlayback()
+	a.page.Notify()
 }
 
 // computeSectionDurations returns initial section timers in seconds.
@@ -390,6 +425,7 @@ func (a *App) computeSectionDurations(t *pack.IeltsTest) (listeningSec, readingS
 func (a *App) ResetTest(packID, title string) {
 	_ = a.State.ResetAttempt(packID)
 	a.ConfirmResetPackID = ""
+	a.page.Notify()
 	if a.ActiveTest != nil && a.ActiveTest.ID == packID {
 		a.AnnUI.Reset()
 		a.FocusedNoteID = ""
@@ -420,6 +456,7 @@ func (a *App) OpenResults(packID, tab string) {
 		tab = "reading"
 	}
 	a.ResultsTab = tab
+	a.Scrubbing, a.ScrubWasPlaying = false, false
 	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
 	a.ReviewFocusQ = 0
@@ -433,9 +470,14 @@ func (a *App) OpenResults(packID, tab string) {
 		a.loadPartAudio(1)
 	}
 	a.Screen = ScreenResults
+	a.resetReviewScroll()
+	a.syncPlayback()
+	a.page.Notify()
 }
 
 func (a *App) loadPartAudio(partNum int) {
+	defer a.syncPlayback()
+	a.Scrubbing, a.ScrubWasPlaying = false, false
 	if a.ActiveTest == nil {
 		return
 	}
@@ -450,6 +492,8 @@ func (a *App) loadPartAudio(partNum int) {
 	if runtime.GOOS == "js" {
 		raw, err := a.Packs.ReadAssetBytes(a.ActiveTest.ID, rel)
 		if err != nil {
+			a.Audio.Close()
+			a.ShowToast(fmt.Sprintf("Could not open Part %d audio: %v", partNum, err), true)
 			return
 		}
 		if err := a.Audio.LoadBytes(abs, raw); err == nil {
@@ -459,6 +503,8 @@ func (a *App) loadPartAudio(partNum int) {
 	}
 	if err := a.Audio.Load(abs); err == nil {
 		a.PlayingPart = partNum
+	} else {
+		a.ShowToast(fmt.Sprintf("Could not open Part %d audio: %v", partNum, err), true)
 	}
 }
 
@@ -494,56 +540,69 @@ func (a *App) saveAttempt(att *state.Attempt) {
 	if a.ActiveTest == nil || att == nil {
 		return
 	}
+	a.answers.Notify()
 	att.UpdatedAt = time.Now()
 	a.State.Attempts[a.ActiveTest.ID] = *att
 	_ = a.State.Save()
 }
 
-func (a *App) View(c *ui.Context) {
+func (a *App) View() {
+	c := ui.Current()
 	c.SetTheme(appThemeFor(a.State.Settings.Theme))
+	a.narrowHome = ui.NewMemo(func() bool { w := c.Size().Get().Width; return w > 0 && w < 860 })
+	a.audioLoop = a.trackPlayback()
+	ui.OnCleanup(func() { a.audioLoop = nil; a.narrowHome = nil })
+	ui.Show(func() bool {
+		a.page.Get()
+		return a.Screen == ScreenExam && a.ActiveTest != nil
+	}, a.runExamClock)
 
-	// Drive exam countdown timer (1s) and smooth audio progress (60fps when playing)
-	if a.Screen == ScreenExam && a.ActiveTest != nil {
+	ui.Dynamic(func() {
+		a.page.Get()
+		switch a.Screen {
+		case ScreenExam:
+			a.viewExam()
+		case ScreenResults:
+			a.viewResults()
+		default:
+			a.catalog.Get()
+			a.viewHome()
+		}
+	})
+	ui.Dynamic(func() {
+		a.toast.Get()
+		a.viewToastOverlay()
+	})
+}
+
+// runExamClock accounts for elapsed time even when a window is hidden.
+func (a *App) runExamClock() {
+	c := ui.Current()
+	lastTick := c.Now()
+	var tick func()
+	var cancel func()
+	tick = func() {
 		now := c.Now()
-		if !a.lastTick.IsZero() && now.Sub(a.lastTick) >= time.Second {
-			steps := int(now.Sub(a.lastTick) / time.Second)
-			a.lastTick = a.lastTick.Add(time.Duration(steps) * time.Second)
+		steps := int(now.Sub(lastTick) / time.Second)
+		if steps > 0 {
+			lastTick = lastTick.Add(time.Duration(steps) * time.Second)
 			if !(a.ExamMode == "single" && a.ExamPaused) {
-				att := a.activeAttempt()
-				if att != nil && att.RemainingSec[a.ActiveSection] > 0 {
+				if att := a.activeAttempt(); att != nil && att.RemainingSec[a.ActiveSection] > 0 {
 					att.RemainingSec[a.ActiveSection] = max(0, att.RemainingSec[a.ActiveSection]-steps)
 					a.State.Attempts[a.ActiveTest.ID] = *att
+					a.examTime.Notify()
 				}
 			}
 		}
-		if a.Audio.Playing() {
-			// Seamless auto-advance Part 1 -> 2 -> 3 -> 4 in Listening exam (independent of ActivePart!)
-			if a.ActiveSection == "listening" && !a.Scrubbing {
-				dur := a.Audio.Duration()
-				pos := a.Audio.Position()
-				if dur > time.Second && pos >= dur-150*time.Millisecond && a.PlayingPart < len(a.ActiveTest.Listening.Parts) {
-					a.loadPartAudio(a.PlayingPart + 1)
-					a.Audio.Play()
-				}
-			}
-			c.AnimationFrame()
-		} else {
-			c.After(time.Second)
-		}
-	} else if a.Screen == ScreenResults && a.Audio.Playing() {
-		c.AnimationFrame()
+		cancel = c.After(lastTick.Add(time.Second).Sub(now), tick)
 	}
+	cancel = c.After(time.Second, tick)
+	ui.OnCleanup(func() { cancel() })
+}
 
-	switch a.Screen {
-	case ScreenExam:
-		a.viewExam(c)
-	case ScreenResults:
-		a.viewResults(c)
-	default:
-		a.viewHome(c)
-	}
-
-	a.viewToastOverlay(c)
+func (a *App) resetReviewScroll() {
+	a.reviewTextScroll.ScrollTo(0, 0)
+	a.reviewCardsScroll.ScrollTo(0, 0)
 }
 
 func formatBytes(b int64) string {

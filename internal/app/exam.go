@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
@@ -34,99 +35,76 @@ func stripOptionPrefix(value, label string) string {
 
 var blankTokenRe = regexp.MustCompile(`(\{\{\d+\}\})`)
 
-func (a *App) viewExam(c *ui.Context) {
+func (a *App) viewExam() {
 	if a.ActiveTest == nil {
 		a.Screen = ScreenHome
 		return
 	}
 
 	// Official Inspera: block Cmd+F / Ctrl+F in-page find during active exam
-	_ = c.Shortcut(ui.Cmd, ui.KeyF)
-	_ = c.Shortcut(ui.Ctrl, ui.KeyF)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {})
+	ui.Shortcut(ui.Ctrl, ui.KeyF, func() {})
 
 	pal := paletteFor(a.State.Settings.Contrast)
 	fs := baseFontSize(a.State.Settings.TextSize)
 	att := a.activeAttempt()
 
 	if a.HideScreen {
-		ui.Column(c).Fill().Center().Gap(16).Background(ui.Hex("#0f172a")).Children(func() {
-			ui.Text(c, "IELTS").FontSize(36).Bold().TextColor(ui.Hex("#e31837"))
-			ui.Text(c, "Screen Hidden").FontSize(22).Bold().TextColor(ui.Hex("#ffffff"))
-			ui.Text(c, "Your test screen is hidden for privacy. The timer continues running.").FontSize(14).TextColor(ui.Hex("#cbd5e1"))
-			if ui.PrimaryButton(c.Key("resume-hide"), "Resume Test").Clicked() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(16), style.Background(style.Hex("#0f172a"))).Children(func() {
+			ui.Text("IELTS").Style(style.FontSize(36), style.FontWeight(style.Bold), style.TextColor(style.Hex("#e31837")))
+			ui.Text("Screen Hidden").Style(style.FontSize(22), style.FontWeight(style.Bold), style.TextColor(style.Hex("#ffffff")))
+			ui.Text("Your test screen is hidden for privacy. The timer continues running.").Style(style.FontSize(14), style.TextColor(style.Hex("#cbd5e1")))
+			ui.PrimaryButton("Resume Test").Key("resume-hide").OnClick(func() {
 				a.HideScreen = false
-			}
+				a.page.Notify()
+			})
 		})
 		return
 	}
 
 	if a.OptionsOpen {
-		a.viewOptionsOverlay(c, pal)
+		a.viewOptionsOverlay(pal)
 		return
 	}
 
 	if a.ConfirmSubmit {
-		a.viewConfirmSubmit(c, pal, att)
+		a.viewConfirmSubmit(pal, att)
 		return
 	}
 
 	// Outer Inspera frame: shifts exam shell leftwards when 300px right-side Notes drawer opens
-	examRoot := ui.Row(c.Key("exam-root")).Fill().AlignItems(ui.Stretch).Background(pal.Surface)
+	examRoot := ui.Row().Key("exam-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Background(pal.Surface))
 	examRoot.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(pal.Surface).Children(func() {
-			a.viewExamHeader(c, pal, att)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Background(pal.Surface)).Children(func() {
+			a.viewExamHeader(pal, att)
 
 			// Main Section Body
-			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
 				switch a.ActiveSection {
 				case "listening":
-					a.viewListeningBody(c, pal, fs, att)
+					a.viewListeningBody(pal, fs, att)
 				case "reading":
-					a.viewReadingBody(c, pal, fs, att)
+					a.viewReadingBody(pal, fs, att)
 				case "writing":
-					a.viewWritingBody(c, pal, fs, att)
+					a.viewWritingBody(pal, fs, att)
 				}
 			})
 
-			a.viewExamFooter(c, pal, att)
+			ui.Dynamic(func() { a.answers.Get(); a.viewExamFooter(pal, att) })
 		})
 
 		// Right-side 300px docked Notes drawer (Reading & Listening only; hidden in Writing)
 		if a.NotesOpen && a.ActiveSection != "writing" {
-			a.viewNotesDrawer(c, pal, att)
+			a.viewNotesDrawer(pal, att)
 		}
 	})
-	// Clicking anywhere outside an active highlight popover dismisses it without blocking scroll
-	if examRoot.Clicked() && a.AnnUI.HighlightMenu != nil {
-		a.AnnUI.HighlightMenu = nil
-	}
-
-	a.viewAnnotationPopovers(c, pal, att)
-	a.viewHeadingDragGhost(c, pal)
+	ui.Dynamic(func() { a.menus.Get(); a.viewAnnotationPopovers(pal, att) })
 	if a.LightboxImageURL != "" {
-		a.viewImageLightbox(c)
+		a.viewImageLightbox()
 	}
 }
 
-func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt) {
-	rem := 0
-	if att != nil {
-		rem = att.RemainingSec[a.ActiveSection]
-	}
-	isCritical := (a.ActiveSection == "listening" && rem <= 60) || (a.ActiveSection != "listening" && rem <= 300)
-	isAlert := (a.ActiveSection == "listening" && rem <= 120) || (a.ActiveSection != "listening" && rem <= 600)
-
-	var timerLabel string
-	if isCritical || a.ShowExactSec {
-		timerLabel = fmt.Sprintf("%02d:%02d remaining", rem/60, rem%60)
-	} else {
-		timerLabel = fmt.Sprintf("%d minutes left", (rem+59)/60)
-	}
-	timerColor := pal.TextSecondary
-	if isAlert || isCritical {
-		timerColor = pal.AlertRed
-	}
-
+func (a *App) viewExamHeader(pal ExamPalette, att *state.Attempt) {
 	notesCount := 0
 	if att != nil {
 		for _, ann := range att.Annotations {
@@ -136,84 +114,112 @@ func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt)
 		}
 	}
 
-	bar := c.TitleBar()
-	leftPad := max(bar.Left+12, 20)
-	hdrH := max(bar.Height+12, 56)
+	bar := ui.Current().TitleBar()
 
-	ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 20, 0, leftPad).Background(pal.Surface).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).DragWindow().Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
+		b := bar.Get()
+		return style.Of(style.Height(max(b.Height+12, 56)), style.Padding(0, max(b.Right+12, 20), 0, max(b.Left+12, 20)))
+	}), style.NoShrink(true), style.Background(pal.Surface), style.BorderColor(pal.Border), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
 		// Left: Back button + Red IELTS mark + 2-line Candidate ID & Timer
-		ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
-			if viewBackIconButton(c, "exam-back-btn", pal.Surface, pal.SurfaceAlt, pal.Border, pal.TextSecondary) {
+		ui.Row().Style(style.Align(style.Center), style.Gap(14)).Children(func() {
+			viewBackIconButton("exam-back-btn", pal.Surface, pal.SurfaceAlt, pal.Border, pal.TextSecondary).OnClick(func() {
 				a.Audio.Close()
+				a.syncPlayback()
 				a.Screen = ScreenHome
-			}
-			if ui.Text(c.Key("brand-back"), "IELTS").FontSize(24).Bold().TextColor(pal.BrandRed).Cursor(ui.CursorPointer).Clicked() {
+				a.page.Notify()
+			})
+			ui.Text("IELTS").Key("brand-back").Style(style.FontSize(24), style.FontWeight(style.Bold), style.TextColor(pal.BrandRed), style.Cursor(style.CursorPointer)).OnClick(func() {
 				a.Audio.Close()
+				a.syncPlayback()
 				a.Screen = ScreenHome
-			}
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, a.State.CandidateID).FontSize(13).Bold().TextColor(pal.Text)
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					lbl := timerLabel
-					if a.ExamMode == "single" && a.ExamPaused {
-						lbl += " (Paused)"
+				a.page.Notify()
+			})
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				ui.Text(a.State.CandidateID).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+				ui.Dynamic(func() {
+					a.examTime.Get()
+					rem := 0
+					if att != nil {
+						rem = att.RemainingSec[a.ActiveSection]
 					}
-					if ui.Text(c.Key("timer-toggle"), lbl).FontSize(12).TextColor(timerColor).Cursor(ui.CursorPointer).Clicked() {
-						a.ShowExactSec = !a.ShowExactSec
+					isCritical := (a.ActiveSection == "listening" && rem <= 60) || (a.ActiveSection != "listening" && rem <= 300)
+					isAlert := (a.ActiveSection == "listening" && rem <= 120) || (a.ActiveSection != "listening" && rem <= 600)
+
+					var timerLabel string
+					if isCritical || a.ShowExactSec {
+						timerLabel = fmt.Sprintf("%02d:%02d remaining", rem/60, rem%60)
+					} else {
+						timerLabel = fmt.Sprintf("%d minutes left", (rem+59)/60)
 					}
-					if a.ExamMode == "single" {
-						pLbl := "Pause"
-						if a.ExamPaused {
-							pLbl = "Resume"
+					timerColor := pal.TextSecondary
+					if isAlert || isCritical {
+						timerColor = pal.AlertRed
+					}
+
+					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+						lbl := timerLabel
+						if a.ExamMode == "single" && a.ExamPaused {
+							lbl += " (Paused)"
 						}
-						pb := ui.ButtonBase(c.Key("timer-pause")).Padding(1, 7).Radius(4).Background(pal.SurfaceAlt).Border(1, pal.Border).Cursor(ui.CursorPointer)
-						pb.Children(func() {
-							ui.Text(c, pLbl).FontSize(10.5).Bold().TextColor(pal.TextSecondary)
+						ui.Text(lbl).Key("timer-toggle").Style(style.FontSize(12), style.TextColor(timerColor), style.Cursor(style.CursorPointer)).OnClick(func() {
+							a.ShowExactSec = !a.ShowExactSec
+							a.examTime.Notify()
 						})
-						if pb.Clicked() {
-							a.ExamPaused = !a.ExamPaused
+						if a.ExamMode == "single" {
+							pLbl := "Pause"
+							if a.ExamPaused {
+								pLbl = "Resume"
+							}
+							pb := ui.ButtonBase().Key("timer-pause").Style(style.Padding(1, 7), style.Radius(4), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Cursor(style.CursorPointer))
+							pb.Children(func() {
+								ui.Text(pLbl).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
+							})
+							pb.OnClick(func() {
+								a.ExamPaused = !a.ExamPaused
+								a.examTime.Notify()
+							})
 						}
-					}
+					})
 				})
 			})
 		})
 
 		// Right: Official Inspera clean icon/action cluster
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
 			if a.ActiveSection == "listening" {
-				vol := a.Audio.Volume()
-				ui.Text(c, "Vol").FontSize(11).TextColor(pal.TextMuted)
-				if ui.Slider(c.Key("hdr-vol"), &vol, 0, 1).Width(72).Changed() {
-					a.Audio.SetVolume(vol)
-				}
+				vol := ui.NewSignal(a.Audio.Volume())
+				ui.Text("Vol").Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+				ui.Slider(vol, 0, 1).Key("hdr-vol").Style(style.Width(72)).OnChange(func() { a.Audio.SetVolume(vol.Peek()) })
 			}
 			if a.Window != nil {
 				fsLabel := "Full"
 				if a.Window.IsFullScreen() {
 					fsLabel = "Exit"
 				}
-				if ui.Button(c.Key("hdr-fs"), fsLabel).Clicked() {
+				ui.Button(fsLabel).Key("hdr-fs").OnClick(func() {
 					a.Window.ToggleFullScreen()
-				}
+				})
 			}
-			if ui.Button(c.Key("hdr-opts"), "≡ Options").Clicked() {
+			ui.Button("≡ Options").Key("hdr-opts").OnClick(func() {
 				a.OptionsSub = "root"
 				a.OptionsOpen = true
-			}
+				a.page.Notify()
+			})
 			if a.ActiveSection != "writing" {
 				nLabel := "Notes"
 				if notesCount > 0 {
 					nLabel = fmt.Sprintf("Notes (%d)", notesCount)
 				}
-				if ui.Button(c.Key("hdr-notes"), nLabel).Clicked() {
+				ui.Button(nLabel).Key("hdr-notes").OnClick(func() {
 					a.NotesOpen = !a.NotesOpen
-				}
+					a.page.Notify()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
+func (a *App) viewListeningBody(pal ExamPalette, fs float32, att *state.Attempt) {
 	var part *pack.ListeningPart
 	for i := range a.ActiveTest.Listening.Parts {
 		if a.ActiveTest.Listening.Parts[i].PartNumber == a.ActivePart {
@@ -229,72 +235,67 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 	}
 
 	if a.LightboxImageURL == "" {
-		if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
-			a.Audio.Toggle()
-		}
-		if c.Shortcut(0, ui.KeyLeft) {
-			a.Audio.Seek(a.Audio.Position() - 5*time.Second)
-		}
-		if c.Shortcut(0, ui.KeyRight) {
-			a.Audio.Seek(a.Audio.Position() + 5*time.Second)
-		}
+		a.audioShortcuts()
 	}
 
 	// Merged Official Part Banner + Compact Inline Audio Player
-	ui.Box(c).FillWidth().Padding(10, 16, 0, 16).Shrink(0).Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 16).Background(pal.PartBannerBg).Border(1, pal.PartBannerBdr).Radius(4).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Textf(c, "Part %d", part.PartNumber).FontSize(14).Bold().TextColor(pal.Text)
-				ui.Textf(c, "Listen and answer questions %d–%d.", (part.PartNumber-1)*10+1, part.PartNumber*10).FontSize(13).TextColor(pal.Text)
+	ui.Box().Style(style.Width(style.Fill), style.Padding(10, 16, 0, 16), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(10, 16), style.Background(pal.PartBannerBg), style.BorderWidth(1), style.BorderColor(pal.PartBannerBdr), style.Radius(4), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Textf("Part %d", part.PartNumber).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+				ui.Textf("Listen and answer questions %d–%d.", (part.PartNumber-1)*10+1, part.PartNumber*10).Style(style.FontSize(13), style.TextColor(pal.Text))
 			})
 
-			pos := a.Audio.Position()
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				// Show which Part's audio is currently active (decoupled from viewed Part)
-				ui.Box(c).Padding(2, 8).Radius(999).Background(pal.Surface).Border(1, pal.Border).Children(func() {
-					ui.Textf(c, "Audio: Part %d", a.PlayingPart).FontSize(11).Bold().TextColor(pal.TextSecondary)
-				})
-				if a.PlayingPart != part.PartNumber {
-					if ui.Button(c.Key("l-sync-audio"), fmt.Sprintf("Play Part %d", part.PartNumber)).Clicked() {
-						a.Scrubbing = false
-						a.loadPartAudio(part.PartNumber)
-						a.Audio.Play()
+			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+				// Previewing questions in another part keeps the current recording playing.
+				ui.Dynamic(func() {
+					playingPart := a.playback.Get().part
+					ui.Box().Style(style.Padding(2, 8), style.Radius(999), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border)).Children(func() {
+						ui.Textf("Audio: Part %d", playingPart).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
+					})
+					if playingPart != part.PartNumber {
+						ui.Button(fmt.Sprintf("Play Part %d", part.PartNumber)).Key("l-sync-audio").OnClick(func() {
+							a.loadPartAudio(part.PartNumber)
+							if a.PlayingPart == part.PartNumber {
+								a.Audio.Play()
+								a.syncPlayback()
+							}
+						})
 					}
-				}
 
-				a.viewAudioScrubSlider(c, "l-seek", 150, pal.TextSecondary, pal.TextSecondary, false)
-				a.viewSpeedButton(c, "l-spd")
-				if ui.Button(c.Key("l-back5"), "-5s").Tooltip("Back 5s (←)").Clicked() {
-					a.Audio.Seek(pos - 5*time.Second)
-				}
-				a.viewPlayPauseButton(c, "l-play", pal.ActiveBlue, ui.Hex("#1d4ed8"))
-				if ui.Button(c.Key("l-fwd5"), "+5s").Tooltip("Forward 5s (→)").Clicked() {
-					a.Audio.Seek(pos + 5*time.Second)
-				}
+				})
+				a.viewAudioScrubSlider("l-seek", 150, pal.TextSecondary, pal.TextSecondary, false)
+				a.viewSpeedButton("l-spd")
+				ui.Button("-5s").Key("l-back5").KeepFocus().Tooltip("Back 5s (←)").OnClick(func() {
+					a.seekBy(-5 * time.Second)
+				})
+				a.viewPlayPauseButton("l-play", pal.ActiveBlue, style.Hex("#1d4ed8"))
+				ui.Button("+5s").Key("l-fwd5").KeepFocus().Tooltip("Forward 5s (→)").OnClick(func() {
+					a.seekBy(5 * time.Second)
+				})
 			})
 		})
 	})
 
-	lScroll := ui.Scroll(c.Key("l-scroll-"+strconv.Itoa(part.PartNumber))).
-		TrackScroll(&a.ListeningScroll).FillWidth().Grow(1).Padding(18, 28, 72, 28)
+	lScroll := ui.ScrollView().Key("l-scroll-"+strconv.Itoa(part.PartNumber)).
+		TrackScroll(a.ListeningScroll).Style(style.Width(style.Fill), style.Grow(1), style.Padding(18, 28, 72, 28))
 	lScroll.Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(1160).Gap(18).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(1160), style.Gap(18)).Children(func() {
 				if part.Context != "" {
-					ui.Box(c).FillWidth().Padding(10, 14).Background(pal.SurfaceAlt).BorderWidth(0, 0, 0, 4).BorderColor(pal.ActiveBlue).Children(func() {
-						a.viewAnnotatableBlock(c, pal, fs-1, pal.TextSecondary, false, fmt.Sprintf("listening-p%d-ctx", part.PartNumber), part.Context, att)
+					ui.Box().Style(style.Width(style.Fill), style.Padding(10, 14), style.Background(pal.SurfaceAlt), style.BorderColor(pal.ActiveBlue), style.BorderWidth(0, 0, 0, 4)).Children(func() {
+						a.viewAnnotatableBlock(pal, fs-1, pal.TextSecondary, false, fmt.Sprintf("listening-p%d-ctx", part.PartNumber), part.Context, att)
 					})
 				}
 				for gi := range part.Groups {
-					a.viewQuestionGroup(c, pal, fs, fmt.Sprintf("listening-p%d", part.PartNumber), &part.Groups[gi], att.ListeningAnswers, att)
+					a.viewQuestionGroup(pal, fs, fmt.Sprintf("listening-p%d", part.PartNumber), &part.Groups[gi], att.ListeningAnswers, att)
 				}
 			})
 		})
 	})
-	a.autoScrollOnDrag(c, lScroll.Bounds(), &a.ListeningScroll)
 }
 
-func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
+func (a *App) viewReadingBody(pal ExamPalette, fs float32, att *state.Attempt) {
 	var passage *pack.ReadingPassage
 	for i := range a.ActiveTest.Reading.Passages {
 		if a.ActiveTest.Reading.Passages[i].PartNumber == a.ActivePart {
@@ -310,70 +311,69 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 	}
 
 	// Inset Official Inspera Part Banner
-	ui.Box(c).FillWidth().Padding(10, 16, 0, 16).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 16).Background(pal.PartBannerBg).Border(1, pal.PartBannerBdr).Radius(4).Gap(2).Children(func() {
-			ui.Textf(c, "Part %d", passage.PartNumber).FontSize(14).Bold().TextColor(pal.Text).FillWidth()
-			ui.Text(c, passage.TimeAdvice).FontSize(13).TextColor(pal.Text).FillWidth()
+	ui.Box().Style(style.Width(style.Fill), style.Padding(10, 16, 0, 16), style.NoShrink(true)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 16), style.Background(pal.PartBannerBg), style.BorderWidth(1), style.BorderColor(pal.PartBannerBdr), style.Radius(4), style.Gap(2)).Children(func() {
+			ui.Textf("Part %d", passage.PartNumber).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+			ui.Text(passage.TimeAdvice).Style(style.FontSize(13), style.TextColor(pal.Text), style.Width(style.Fill))
 		})
 	})
 
 	headingSlots := findHeadingDropSlots(passage)
 
 	// Official 50/50 Resizable Split Pane
-	ui.SplitPercent(c.Key("r-split"), &a.SplitPct,
+	ui.SplitPercent(a.SplitPct,
 		func() {
-			leftScroll := ui.Scroll(c.Key("r-left-"+strconv.Itoa(passage.PartNumber))).
-				TrackScroll(&a.ReadingLeftScroll).Fill().Padding(20, 24, 72, 24)
+			leftScroll := ui.ScrollView().Key("r-left-"+strconv.Itoa(passage.PartNumber)).
+				TrackScroll(a.ReadingLeftScroll).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24))
 			leftScroll.Children(func() {
-				ui.Column(c).FillWidth().Gap(18).Children(func() {
-					ui.Text(c, passage.Title).FontSize(fs + 5).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
+				ui.Column().Style(style.Width(style.Fill), style.Gap(18)).Children(func() {
+					ui.Text(passage.Title).Style(style.FontSize(fs+5), style.FontWeight(style.Bold), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
 					if passage.Subtitle != "" {
-						ui.Text(c, passage.Subtitle).FontSize(fs).LineHeight(1.6).TextColor(pal.TextSecondary).FillWidth()
+						ui.Text(passage.Subtitle).Style(style.FontSize(fs), style.LineHeight(1.6), style.TextColor(pal.TextSecondary), style.Width(style.Fill))
 					}
 					for idx, para := range passage.Paragraphs {
 						cid := fmt.Sprintf("reading-p%d-para-%d", passage.PartNumber, idx)
-						ui.Column(c.Key(cid + "-wrap")).FillWidth().Gap(8).Children(func() {
+						ui.Column().Key(cid+"-wrap").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 							if slot, ok := headingSlots[strings.ToUpper(strings.TrimSpace(para.Label))]; ok {
-								a.viewParagraphHeadingDropzone(c, pal, fs, slot, att)
+								ui.Dynamic(func() { a.answers.Get(); a.viewParagraphHeadingDropzone(pal, fs, slot, att) })
 							}
-							ui.Row(c.Key(cid)).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+							ui.Row().Key(cid).Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Start)).Children(func() {
 								if para.Label != "" {
-									ui.Text(c, para.Label).FontSize(fs).Bold().LineHeight(1.8).TextColor(pal.Text).Width(22).Shrink(0)
+									ui.Text(para.Label).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.LineHeight(1.8), style.TextColor(pal.Text), style.Width(22), style.NoShrink(true))
 								}
-								a.viewAnnotatableText(c, pal, fs, cid, para.Text, att)
+								a.viewAnnotatableText(pal, fs, cid, para.Text, att)
 							})
 						})
 					}
 				})
 			})
-			a.autoScrollOnDrag(c, leftScroll.Bounds(), &a.ReadingLeftScroll)
 		},
 		func() {
-			rightScroll := ui.Scroll(c.Key("r-right-"+strconv.Itoa(passage.PartNumber))).
-				TrackScroll(&a.ReadingRightScroll).Fill().Padding(20, 24, 72, 24)
+			rightScroll := ui.ScrollView().Key("r-right-"+strconv.Itoa(passage.PartNumber)).
+				TrackScroll(a.ReadingRightScroll).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24))
 			rightScroll.Children(func() {
-				ui.Column(c).FillWidth().Gap(18).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(18)).Children(func() {
 					for gi := range passage.Groups {
 						grp := &passage.Groups[gi]
 						if isHeadingDragGroup(grp, passage) {
-							ui.Column(c.Key("grp-" + grp.ID)).FillWidth().Gap(10).Children(func() {
+							ui.Column().Key("grp-"+grp.ID).Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 								if grp.Title != "" {
-									a.viewAnnotatableBlock(c, pal, fs+1, pal.Text, true, fmt.Sprintf("reading-p%d-gt-%s", passage.PartNumber, grp.ID), grp.Title, att)
+									a.viewAnnotatableBlock(pal, fs+1, pal.Text, true, fmt.Sprintf("reading-p%d-gt-%s", passage.PartNumber, grp.ID), grp.Title, att)
 								}
 								if grp.Instruction != "" {
-									a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("reading-p%d-gi-%s", passage.PartNumber, grp.ID), grp.Instruction, att)
+									a.viewAnnotatableBlock(pal, fs-0.5, pal.Text, false, fmt.Sprintf("reading-p%d-gi-%s", passage.PartNumber, grp.ID), grp.Instruction, att)
 								}
-								a.viewHeadingDragPool(c, pal, fs, grp, att.ReadingAnswers, att)
+								ui.Dynamic(func() { a.answers.Get(); a.viewHeadingDragPool(pal, fs, grp, att.ReadingAnswers, att) })
 							})
 						} else {
-							a.viewQuestionGroup(c, pal, fs, fmt.Sprintf("reading-p%d", passage.PartNumber), grp, att.ReadingAnswers, att)
+							a.viewQuestionGroup(pal, fs, fmt.Sprintf("reading-p%d", passage.PartNumber), grp, att.ReadingAnswers, att)
 						}
 					}
 				})
 			})
-			a.autoScrollOnDrag(c, rightScroll.Bounds(), &a.ReadingRightScroll)
 		},
-	).FillWidth().Grow(1).MinHeight(0)
+	).Key("r-split").
+		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 }
 
 func collectImageURLs(single string, multi []string) []string {
@@ -395,55 +395,47 @@ func collectImageURLs(single string, multi []string) []string {
 
 // viewPackImage renders a pack diagram/chart/map at its natural aspect ratio across the
 // target column width and opens a fullscreen zoom lightbox when clicked.
-func (a *App) viewPackImage(c *ui.Context, pal ExamPalette, imgURL string, colW float32) {
+func (a *App) viewPackImage(pal ExamPalette, imgURL string) {
 	img := a.loadPackImage(a.ActiveTest.ID, imgURL)
-	box := ui.Column(c.Key("pimg-"+imgURL)).FillWidth().Padding(8).Background(ui.Hex("#ffffff")).Border(1, pal.Border).Radius(4).Gap(4)
+	box := ui.Column().Key("pimg-"+imgURL).Style(style.Width(style.Fill), style.Padding(8), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(4))
 	if img != nil {
-		box.Cursor(ui.CursorPointer)
+		box.Style(style.Cursor(style.CursorPointer))
 	}
 	box.Children(func() {
 		if img == nil {
-			ui.Text(c, "Diagram: "+imgURL).FontSize(12).TextColor(pal.TextMuted)
+			ui.Text("Diagram: "+imgURL).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
 			return
 		}
 		iw, ih := ui.ImageSize(img)
-		h := float32(420)
-		if iw > 0 && ih > 0 && colW > 0 {
-			h = colW * (ih / iw)
-			if h < 180 {
-				h = 180
-			} else if h > 960 {
-				h = 960
+		size := box.Size()
+		ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(func() float32 {
+			if w := size.Get().Width - 18; w > 0 && iw > 0 && ih > 0 {
+				return min(960, max(180, w*ih/iw))
 			}
-		}
-		ui.Image(c, img).FillWidth().Height(h).Fit(ui.Contain)
-		hintColor := ui.Hex("#94a3b8")
-		if box.Hovered() {
-			hintColor = ui.Hex("#2563eb")
-		}
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			ui.Text(c, "Click to zoom ⤢").FontSize(11).TextColor(hintColor)
+			return 420
+		}))
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+			ui.Text("Click to zoom ⤢").Style(style.FontSize(11), style.TextColor(style.Hex("#94a3b8")), style.Hover(style.TextColor(style.Hex("#2563eb"))))
 		})
 	})
-	if img != nil && box.Clicked() {
-		a.LightboxImageURL = imgURL
+	if img != nil {
+		box.OnClick(func() { a.LightboxImageURL = imgURL; a.page.Notify() })
 	}
 }
 
-func (a *App) viewImageLightbox(c *ui.Context) {
+func (a *App) viewImageLightbox() {
 	if a.ActiveTest == nil || a.LightboxImageURL == "" {
 		return
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
-		a.LightboxImageURL = ""
-		return
-	}
+	closeImage := func() { a.LightboxImageURL = ""; a.page.Notify() }
+	ui.Shortcut(0, ui.KeyEscape, closeImage)
 	img := a.loadPackImage(a.ActiveTest.ID, a.LightboxImageURL)
 	if img == nil {
 		a.LightboxImageURL = ""
 		return
 	}
-	winW, winH := c.Size()
+	size := ui.Current().Size().Get()
+	winW, winH := size.Width, size.Height
 	if winW < 400 {
 		winW = 1200
 	}
@@ -463,44 +455,39 @@ func (a *App) viewImageLightbox(c *ui.Context) {
 		dispH = ih * scale
 	}
 
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("img-lb-bg")).Fill().Background(ui.RGBA(15, 23, 42, 0.72)).Center()
+	ui.Overlay(func() {
+		backdrop := ui.Box().Key("img-lb-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGBA(15, 23, 42, 0.72)), style.Align(style.Center), style.Justify(style.Center))
 		backdrop.Children(func() {
-			sheet := ui.Column(c.Key("img-lb-sheet")).
-				Padding(14, 16, 16, 16).Radius(12).Background(ui.Hex("#ffffff")).
-				Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.35)).Gap(10)
+			sheet := ui.Column().Key("img-lb-sheet").
+				Style(style.Padding(14, 16, 16, 16), style.Radius(12), style.Background(style.Hex("#ffffff")), style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 48, Spread: 0, Color: style.RGBA(0, 0, 0, 0.35)}), style.Gap(10))
 			sheet.Children(func() {
-				ui.Row(c).Width(dispW).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, "Diagram Zoom  ·  Press Esc or click outside to close").FontSize(12).TextColor(ui.Hex("#64748b"))
-					if ui.Button(c.Key("img-lb-close"), "Close ×").Clicked() {
-						a.LightboxImageURL = ""
-					}
+				ui.Row().Style(style.Width(dispW), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+					ui.Text("Diagram Zoom  ·  Press Esc or click outside to close").Style(style.FontSize(12), style.TextColor(style.Hex("#64748b")))
+					ui.Button("Close ×").Key("img-lb-close").OnClick(closeImage)
 				})
-				ui.Image(c, img).Width(dispW).Height(dispH).Fit(ui.Contain)
+				ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(style.Width(dispW), style.Height(dispH))
 			})
-			if backdrop.Clicked() && !sheet.Hovered() {
-				a.LightboxImageURL = ""
-			}
+			sheet.OnPressOutside(closeImage)
 		})
 	})
 }
 
-func viewVisualTable(c *ui.Context, pal ExamPalette, fs float32, title string, headers []string, rows [][]string) {
-	ui.Column(c).FillWidth().Border(1, pal.BorderStrong).Radius(4).Background(pal.Surface).Children(func() {
+func viewVisualTable(pal ExamPalette, fs float32, title string, headers []string, rows [][]string) {
+	ui.Column().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(4), style.Background(pal.Surface)).Children(func() {
 		if title != "" {
-			ui.Box(c).FillWidth().Padding(8, 12).Background(pal.PartBannerBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-				ui.Text(c, title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+			ui.Box().Style(style.Width(style.Fill), style.Padding(8, 12), style.Background(pal.PartBannerBg), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Text(title).Style(style.FontSize(fs-0.5), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
 			})
 		}
 		if len(headers) > 0 {
-			ui.Row(c).FillWidth().Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.BorderStrong).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Background(pal.SurfaceAlt), style.BorderColor(pal.BorderStrong), style.Align(style.Stretch), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for hi, h := range headers {
-					cell := ui.Box(c).Grow(1).MinWidth(0).Padding(8, 10)
+					cell := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Padding(8, 10))
 					if hi > 0 {
-						cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+						cell.Style(style.BorderWidth(0, 0, 0, 1), style.BorderColor(pal.Border))
 					}
 					cell.Children(func() {
-						ui.Text(c, h).FontSize(fs - 2).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
+						ui.Text(h).Style(style.FontSize(fs-2), style.FontWeight(style.Bold), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
 					})
 				}
 			})
@@ -510,16 +497,16 @@ func viewVisualTable(c *ui.Context, pal ExamPalette, fs float32, title string, h
 			if ri%2 == 1 {
 				rowBg = pal.SurfaceAlt
 			}
-			ui.Row(c).FillWidth().Background(rowBg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Background(rowBg), style.BorderColor(pal.Border), style.Align(style.Stretch), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for ci, val := range row {
-					cell := ui.Box(c).Grow(1).MinWidth(0).Padding(7, 10)
+					cell := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Padding(7, 10))
 					if ci > 0 {
-						cell.BorderWidth(0, 0, 0, 1).BorderColor(pal.Border)
+						cell.Style(style.BorderWidth(0, 0, 0, 1), style.BorderColor(pal.Border))
 					}
 					cell.Children(func() {
-						txt := ui.Text(c, val).FontSize(fs - 1.5).LineHeight(1.35).TextColor(pal.Text).FillWidth()
+						txt := ui.Text(val).Style(style.FontSize(fs-1.5), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
 						if ci == 0 {
-							txt.Bold()
+							txt.Style(style.FontWeight(style.Bold))
 						}
 					})
 				}
@@ -528,7 +515,7 @@ func viewVisualTable(c *ui.Context, pal ExamPalette, fs float32, title string, h
 	})
 }
 
-func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
+func (a *App) viewWritingBody(pal ExamPalette, fs float32, att *state.Attempt) {
 	isTask1 := a.ActivePart != 2
 	minWords := a.ActiveTest.Writing.Task1.MinWords
 	recMin := a.ActiveTest.Writing.Task1.RecommendedMinutes
@@ -539,69 +526,65 @@ func (a *App) viewWritingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 		textPtr = &att.WritingTask2
 	}
 
-	ui.Box(c).FillWidth().Padding(10, 16, 0, 16).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 16).Background(pal.PartBannerBg).Border(1, pal.PartBannerBdr).Radius(4).Gap(2).Children(func() {
-			ui.Textf(c, "Part %d", a.ActivePart).FontSize(14).Bold().TextColor(pal.Text).FillWidth()
-			ui.Textf(c, "You should spend about %d minutes on this task. Write at least %d words.", recMin, minWords).FontSize(13).TextColor(pal.Text).FillWidth()
+	ui.Box().Style(style.Width(style.Fill), style.Padding(10, 16, 0, 16), style.NoShrink(true)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 16), style.Background(pal.PartBannerBg), style.BorderWidth(1), style.BorderColor(pal.PartBannerBdr), style.Radius(4), style.Gap(2)).Children(func() {
+			ui.Textf("Part %d", a.ActivePart).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+			ui.Textf("You should spend about %d minutes on this task. Write at least %d words.", recMin, minWords).Style(style.FontSize(13), style.TextColor(pal.Text), style.Width(style.Fill))
 		})
 	})
 
-	ui.SplitPercent(c.Key("w-split"), &a.SplitPct,
+	ui.SplitPercent(a.SplitPct,
 		func() {
-			ui.Scroll(c.Key("w-left-"+strconv.Itoa(a.ActivePart))).Fill().Padding(20, 24, 72, 24).Children(func() {
-				ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.ScrollView().Key("w-left-"+strconv.Itoa(a.ActivePart)).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
 					if isTask1 {
 						t1 := a.ActiveTest.Writing.Task1
-						ui.Text(c, t1.Title).FontSize(fs + 3).Bold().TextColor(pal.Text).FillWidth()
-						ui.Text(c, t1.Instruction).FontSize(fs).LineHeight(1.55).TextColor(pal.Text).FillWidth()
-						winW, _ := c.Size()
-						leftW := winW*(a.SplitPct/100) - 72
-						if leftW < 320 {
-							leftW = 480
-						}
+						ui.Text(t1.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+						ui.Text(t1.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
 						w1Imgs := collectImageURLs(t1.Visual.ImageURL, t1.Visual.ImageURLs)
 						for _, imgURL := range w1Imgs {
-							a.viewPackImage(c, pal, imgURL, leftW)
+							a.viewPackImage(pal, imgURL)
 						}
 						if len(t1.Visual.Tables) > 0 {
 							for _, tbl := range t1.Visual.Tables {
-								viewVisualTable(c, pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
+								viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
 							}
 						} else if len(t1.Visual.Headers) > 0 || len(t1.Visual.Rows) > 0 {
-							viewVisualTable(c, pal, fs, t1.Visual.Title, t1.Visual.Headers, t1.Visual.Rows)
+							viewVisualTable(pal, fs, t1.Visual.Title, t1.Visual.Headers, t1.Visual.Rows)
 						}
 						if t1.Visual.Caption != "" {
-							ui.Text(c, t1.Visual.Caption).FontSize(fs - 2).TextColor(pal.TextMuted).FillWidth()
+							ui.Text(t1.Visual.Caption).Style(style.FontSize(fs-2), style.TextColor(pal.TextMuted), style.Width(style.Fill))
 						}
 					} else {
 						t2 := a.ActiveTest.Writing.Task2
-						ui.Text(c, t2.Title).FontSize(fs + 3).Bold().TextColor(pal.Text).FillWidth()
-						ui.Box(c).FillWidth().Padding(14, 16).Background(pal.SurfaceAlt).Border(1, pal.BorderStrong).Radius(4).Children(func() {
-							ui.Text(c, t2.Prompt).FontSize(fs).Bold().LineHeight(1.55).TextColor(pal.Text).FillWidth()
+						ui.Text(t2.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+						ui.Box().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(4)).Children(func() {
+							ui.Text(t2.Prompt).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
 						})
-						ui.Text(c, t2.Instruction).FontSize(fs).LineHeight(1.55).TextColor(pal.Text).FillWidth()
+						ui.Text(t2.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
 					}
 				})
 			})
 		},
 		func() {
-			ui.Column(c).Fill().Padding(20, 24, 72, 24).Gap(10).Children(func() {
-				if ui.TextArea(c.Key("w-editor-"+strconv.Itoa(a.ActivePart)), textPtr).
-					Placeholder(fmt.Sprintf("Type your IELTS Academic Writing Task %d response here...", a.ActivePart)).
-					FillWidth().Grow(1).FontSize(fs).Changed() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24), style.Gap(10)).Children(func() {
+				draft := ui.NewSignal(*textPtr)
+				ui.TextArea(draft).
+					Placeholder(fmt.Sprintf("Type your IELTS Academic Writing Task %d response here...", a.ActivePart)).Key("w-editor-"+strconv.Itoa(a.ActivePart)).
+					Style(style.Width(style.Fill), style.Grow(1), style.FontSize(fs)).OnChange(func() {
+					*textPtr = draft.Peek()
 					a.saveAttempt(att)
-				}
-				wc := scoring.CountWords(*textPtr)
-				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-					ui.Textf(c, "Words: %d", wc).FontSize(13).Bold().TextColor(pal.Text)
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					ui.Text(func() string { return fmt.Sprintf("Words: %d", scoring.CountWords(draft.Get())) }).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(pal.Text))
 				})
 			})
 		},
-	).FillWidth().Grow(1).MinHeight(0)
+	).Key("w-split").
+		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 }
 
 func (a *App) viewQuestionGroup(
-	c *ui.Context,
 	pal ExamPalette,
 	fs float32,
 	prefix string,
@@ -609,26 +592,26 @@ func (a *App) viewQuestionGroup(
 	answers map[int]string,
 	att *state.Attempt,
 ) {
-	ui.Column(c.Key("grp-" + g.ID)).FillWidth().Gap(10).Children(func() {
+	ui.Column().Key("grp-"+g.ID).Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 		if g.Title != "" {
-			a.viewAnnotatableBlock(c, pal, fs+1, pal.Text, true, prefix+"-gt-"+g.ID, g.Title, att)
+			a.viewAnnotatableBlock(pal, fs+1, pal.Text, true, prefix+"-gt-"+g.ID, g.Title, att)
 		}
 		if g.Instruction != "" {
-			a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, prefix+"-gi-"+g.ID, g.Instruction, att)
+			a.viewAnnotatableBlock(pal, fs-0.5, pal.Text, false, prefix+"-gi-"+g.ID, g.Instruction, att)
 		}
 		if g.WordLimit != "" {
-			ui.Textf(c, "Write %s for each answer.", g.WordLimit).FontSize(fs - 1).Bold().TextColor(pal.BrandRed).FillWidth()
+			ui.Textf("Write %s for each answer.", g.WordLimit).Style(style.FontSize(fs-1), style.FontWeight(style.Bold), style.TextColor(pal.BrandRed), style.Width(style.Fill))
 		}
 
 		renderQuestions := func() {
 			if len(g.NotesBlocks) > 0 {
-				ui.Column(c).FillWidth().Padding(14, 16).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(10).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(10)).Children(func() {
 					for bi, blk := range g.NotesBlocks {
 						if blk.Heading != "" {
-							a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-nh-%d", g.ID, bi), blk.Heading, true, answers, att)
+							a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-nh-%d", g.ID, bi), blk.Heading, true, answers, att)
 						}
 						for li, b := range blk.Bullets {
-							a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-nb-%d-%d", g.ID, bi, li), "• "+b, false, answers, att)
+							a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-nb-%d-%d", g.ID, bi, li), "• "+b, false, answers, att)
 						}
 					}
 				})
@@ -636,17 +619,17 @@ func (a *App) viewQuestionGroup(
 			}
 
 			if g.TableData != nil {
-				ui.Column(c).FillWidth().Border(1, pal.Border).Radius(4).Children(func() {
-					ui.Row(c).Background(pal.SurfaceAlt).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).Gap(12).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
+					ui.Row().Style(style.Background(pal.SurfaceAlt), style.BorderColor(pal.Border), style.Padding(8, 10), style.Gap(12), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 						for _, h := range g.TableData.Headers {
-							ui.Text(c, h).FontSize(fs - 1).Bold().TextColor(pal.Text).Grow(1)
+							ui.Text(h).Style(style.FontSize(fs-1), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Grow(1))
 						}
 					})
 					for ri, row := range g.TableData.Rows {
-						ui.Row(c.Key(fmt.Sprintf("%s-tr-%d", g.ID, ri))).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).Gap(12).Children(func() {
+						ui.Row().Key(fmt.Sprintf("%s-tr-%d", g.ID, ri)).Style(style.BorderColor(pal.Border), style.Padding(8, 10), style.Gap(12), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 							for ci, cell := range row {
-								ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-									a.viewRichBlankLine(c, pal, fs-0.5, fmt.Sprintf("%s-td-%d-%d", g.ID, ri, ci), cell, false, answers, att)
+								ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									a.viewRichBlankLine(pal, fs-0.5, fmt.Sprintf("%s-td-%d-%d", g.ID, ri, ci), cell, false, answers, att)
 								})
 							}
 						})
@@ -656,52 +639,52 @@ func (a *App) viewQuestionGroup(
 			}
 
 			if g.Layout == "drag-match" && g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
-				a.viewDragMatchGroup(c, pal, fs, prefix, g, answers, att)
+				ui.Dynamic(func() { a.answers.Get(); a.viewDragMatchGroup(pal, fs, prefix, g, answers, att) })
 				return
 			}
 
 			if isRadioMatrixGroup(g, a.ActiveSection) {
 				if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
-					ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
-						ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+					ui.Column().Style(style.Width(style.Fill), style.Padding(12, 14), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(6)).Children(func() {
+						ui.Text(g.ReferenceBox.Title).Style(style.FontSize(fs-0.5), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
 						for ri, it := range g.ReferenceBox.Items {
-							a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
+							a.viewAnnotatableBlock(pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
 						}
 					})
 				}
-				a.viewMatrixQuestionGroup(c, pal, fs, prefix, g, answers, att)
+				ui.Dynamic(func() { a.answers.Get(); a.viewMatrixQuestionGroup(pal, fs, prefix, g, answers, att) })
 				return
 			}
 
 			if scoring.IsSharedMultiGroup(*g) {
-				a.viewSharedMultiGroup(c, pal, fs, prefix, g, answers, att)
+				ui.Dynamic(func() { a.answers.Get(); a.viewSharedMultiGroup(pal, fs, prefix, g, answers, att) })
 				return
 			}
 
 			if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
 				renderRefBox := func(compactGrid bool) {
-					ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
-						ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+					ui.Column().Style(style.Width(style.Fill), style.Padding(12, 14), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(6)).Children(func() {
+						ui.Text(g.ReferenceBox.Title).Style(style.FontSize(fs-0.5), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
 						if compactGrid && len(g.ReferenceBox.Items) >= 5 {
 							// 2-column grid for narrow Reading pane so options box stays compact
 							items := g.ReferenceBox.Items
 							for ri := 0; ri < len(items); ri += 2 {
-								ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Start)).Children(func() {
 									it1 := items[ri]
-									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-										a.viewAnnotatableBlock(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s  %s", it1.Key, it1.Text), att)
+									ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+										a.viewAnnotatableBlock(pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s  %s", it1.Key, it1.Text), att)
 									})
-									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+									ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 										if ri+1 < len(items) {
 											it2 := items[ri+1]
-											a.viewAnnotatableBlock(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri+1), fmt.Sprintf("%s  %s", it2.Key, it2.Text), att)
+											a.viewAnnotatableBlock(pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri+1), fmt.Sprintf("%s  %s", it2.Key, it2.Text), att)
 										}
 									})
 								})
 							}
 						} else {
 							for ri, it := range g.ReferenceBox.Items {
-								a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
+								a.viewAnnotatableBlock(pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
 							}
 						}
 					})
@@ -709,13 +692,13 @@ func (a *App) viewQuestionGroup(
 
 				if a.ActiveSection == "listening" && g.ImageURL == "" {
 					// Side-by-side: Topics/Options box on left (matching Listening map layout), Questions on right
-					ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Start).Children(func() {
-						ui.Column(c).Width(340).Shrink(0).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(20), style.Align(style.Start)).Children(func() {
+						ui.Column().Style(style.Width(340), style.NoShrink(true)).Children(func() {
 							renderRefBox(false)
 						})
-						ui.Column(c).Grow(1).MinWidth(300).Gap(6).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(300), style.Gap(6)).Children(func() {
 							for qi := range g.Questions {
-								a.viewSingleQuestion(c, pal, fs, prefix, &g.Questions[qi], answers, att)
+								a.viewSingleQuestion(pal, fs, prefix, &g.Questions[qi], answers, att)
 							}
 						})
 					})
@@ -726,34 +709,25 @@ func (a *App) viewQuestionGroup(
 			}
 
 			for qi := range g.Questions {
-				a.viewSingleQuestion(c, pal, fs, prefix, &g.Questions[qi], answers, att)
+				a.viewSingleQuestion(pal, fs, prefix, &g.Questions[qi], answers, att)
 			}
 		}
 
 		// Side-by-side Map / Diagram + Questions for Listening maps
 		grpImgs := collectImageURLs(g.ImageURL, g.ImageURLs)
-		winW, _ := c.Size()
 		if len(grpImgs) > 0 && a.ActiveSection == "listening" {
-			mapColW := (winW - 120) * 0.48
-			if mapColW < 300 {
-				mapColW = 440
-			}
-			ui.Row(c).Gap(20).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(280).Gap(10).Children(func() {
+			ui.Row().Style(style.Gap(20), style.Align(style.Start)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(280), style.Gap(10)).Children(func() {
 					for _, imgURL := range grpImgs {
-						a.viewPackImage(c, pal, imgURL, mapColW)
+						a.viewPackImage(pal, imgURL)
 					}
 				})
-				ui.Column(c).Grow(1).MinWidth(280).Gap(10).Children(renderQuestions)
+				ui.Column().Style(style.Grow(1), style.MinWidth(280), style.Gap(10)).Children(renderQuestions)
 			})
 		} else {
 			if len(grpImgs) > 0 {
-				colW := winW*(1-a.SplitPct/100) - 80
-				if colW < 300 {
-					colW = 460
-				}
 				for _, imgURL := range grpImgs {
-					a.viewPackImage(c, pal, imgURL, colW)
+					a.viewPackImage(pal, imgURL)
 				}
 			}
 			renderQuestions()
@@ -788,25 +762,23 @@ func parseBlankTemplate(tmpl string) (flatText string, qNums []int, blankRunes m
 	return b.String(), qNums, blankRunes
 }
 
-// buildInlineBlankSpans splits flatText at annotation, live-selection, and inline-object (\uFFFC)
+// buildInlineBlankSpans splits flatText at annotation and inline-object (\uFFFC)
 // boundaries so prose and inline input placeholders flow inside a single RichText paragraph.
 func buildInlineBlankSpans(
 	flatText string,
 	blankRunes map[int]int,
 	fs float32,
-	fg ui.Color,
+	fg style.Color,
 	weight int,
 	objW, objH, objD float32,
 	pal ExamPalette,
 	local []state.Annotation,
-	hasLiveSel bool,
-	liveS, liveE int,
-	selBg ui.Color,
+
 ) []ui.Span {
 	runes := []rune(flatText)
 	nRunes := len(runes)
-	if len(blankRunes) == 0 && len(local) == 0 && !hasLiveSel {
-		return []ui.Span{{Text: flatText, Size: fs, Color: fg, Weight: weight}}
+	if len(blankRunes) == 0 && len(local) == 0 {
+		return []ui.Span{{Text: flatText, Style: style.Of(style.FontSize(fs), style.TextColor(fg), style.FontWeight(style.Weight(weight)))}}
 	}
 
 	ptSet := map[int]struct{}{0: {}, nRunes: {}}
@@ -821,10 +793,6 @@ func buildInlineBlankSpans(
 		e := max(s, min(ann.EndOffset, nRunes))
 		ptSet[s] = struct{}{}
 		ptSet[e] = struct{}{}
-	}
-	if hasLiveSel {
-		ptSet[max(0, min(liveS, nRunes))] = struct{}{}
-		ptSet[max(0, min(liveE, nRunes))] = struct{}{}
 	}
 
 	pts := make([]int, 0, len(ptSet))
@@ -843,16 +811,15 @@ func buildInlineBlankSpans(
 			if _, isBlank := blankRunes[s]; isBlank {
 				spans = append(spans, ui.Span{
 					Text:          "\uFFFC",
-					Size:          fs,
 					ObjectWidth:   objW,
 					ObjectHeight:  objH,
 					ObjectDescent: objD,
+					Style:         style.FontSize(fs),
 				})
 				continue
 			}
 		}
 
-		inSel := hasLiveSel && s >= liveS && e <= liveE
 		hasNote := false
 		count := 0
 		for _, ann := range local {
@@ -863,26 +830,15 @@ func buildInlineBlankSpans(
 				}
 			}
 		}
-		sp := ui.Span{Text: string(runes[s:e]), Size: fs, Color: fg, Weight: weight}
-		if inSel {
-			sp.Background = selBg
-			sp.Radius = 2
-			sp.PaddingY = 0.5
-		} else if count > 1 {
-			sp.Background = pal.OverlapBg
-			sp.Color = pal.OverlapFg
-			sp.Radius = 2
-			sp.PaddingY = 0.5
-		} else if count == 1 && hasNote {
-			sp.Background = pal.NoteBg
-			sp.Color = pal.NoteFg
-			sp.Radius = 2
-			sp.PaddingY = 0.5
-		} else if count == 1 {
-			sp.Background = pal.HighlightBg
-			sp.Color = pal.HighlightFg
-			sp.Radius = 2
-			sp.PaddingY = 0.5
+		sp := ui.Span{Text: string(runes[s:e]), Style: style.Of(style.FontSize(fs), style.TextColor(fg), style.FontWeight(style.Weight(weight)))}
+		if count > 0 {
+			bg, fg := pal.HighlightBg, pal.HighlightFg
+			if count > 1 {
+				bg, fg = pal.OverlapBg, pal.OverlapFg
+			} else if hasNote {
+				bg, fg = pal.NoteBg, pal.NoteFg
+			}
+			sp.Style = style.Of(sp.Style, style.Background(bg), style.TextColor(fg), style.Radius(2), style.PaddingY(0.5))
 		}
 		spans = append(spans, sp)
 	}
@@ -890,7 +846,6 @@ func buildInlineBlankSpans(
 }
 
 func (a *App) viewRichBlankLine(
-	c *ui.Context,
 	pal ExamPalette,
 	fs float32,
 	keyPrefix, tmpl string,
@@ -899,7 +854,7 @@ func (a *App) viewRichBlankLine(
 	att *state.Attempt,
 ) {
 	if !blankTokenRe.MatchString(tmpl) {
-		a.viewAnnotatableBlock(c, pal, fs, pal.Text, bold, keyPrefix+"-s0", tmpl, att)
+		a.viewAnnotatableBlock(pal, fs, pal.Text, bold, keyPrefix+"-s0", tmpl, att)
 		return
 	}
 
@@ -913,67 +868,50 @@ func (a *App) viewRichBlankLine(
 	const hPad = float32(4)
 	const blankLineH = float32(2.05)
 
-	box := ui.Box(c.Key(keyPrefix)).FillWidth()
-	curW := box.Bounds().W
+	box := ui.Box().Key(keyPrefix).Style(style.Width(style.Fill))
 	inputW := max(float32(126), fs*8.4)
-	if curW > 0 && curW < inputW+2*hPad {
-		inputW = max(float32(72), curW-2*hPad)
-	}
 	inputH := float32(int(fs*1.25 + 10))
 	objW := inputW + 2*hPad
 	objD := (inputH - fs*0.72) / 2
 	objH := inputH - objD
 
-	local, hasLiveSel, liveS, liveE, selBg := a.collectAnnotatableState(keyPrefix, len(runes), att)
-	spans := buildInlineBlankSpans(flatText, blankRunes, fs, pal.Text, weight, objW, objH, objD, pal, local, hasLiveSel, liveS, liveE, selBg)
+	local, selBg := a.collectAnnotatableState(keyPrefix, att)
+	spans := buildInlineBlankSpans(flatText, blankRunes, fs, pal.Text, weight, objW, objH, objD, pal, local)
 
-	box.Children(func() {
-		rt := ui.RichText(c.Key("rt-"+keyPrefix), spans...).
-			FontSize(fs).LineHeight(blankLineH).FillWidth().
-			Selectable().SelectionColor(ui.RGBA(0, 0, 0, 0))
-		a.wireAnnotatableElement(c, rt, spans, runes, local, fs, weight, blankLineH, keyPrefix, att, nil)
-
-		rtB := rt.Bounds()
-		if rtB.W <= 0 {
-			c.AnimationFrame()
-			return
-		}
-		lastW := ui.Local(box, "lastW", func() float32 { return 0 })
-		if diff := *lastW - rtB.W; diff > 0.5 || diff < -0.5 {
-			*lastW = rtB.W
-			c.AnimationFrame()
-		}
-
-		layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: fs, Weight: weight, LineHeight: blankLineH}, rtB.W)
-		scaleY := float32(1)
-		if _, lh := layout.Size(); lh > 0 && rtB.H > 0 {
-			scaleY = rtB.H / lh
-		}
-		objs := layout.Objects()
-		for i, qNum := range qNums {
-			if i >= len(objs) {
-				break
+	box.Selectable().Children(func() {
+		rt := ui.RichText(func() {
+			i := 0
+			for _, sp := range spans {
+				if sp.ObjectWidth == 0 {
+					ui.Text(sp.Text).Style(sp.Style)
+					continue
+				}
+				qNum := qNums[i]
+				i++
+				val := ui.NewSignal(answers[qNum])
+				ui.TextInput(val).Placeholder(strconv.Itoa(qNum)).Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)).
+					Style(style.FontSize(fs-0.5), style.Padding(2, 8), style.Margin(0, hPad), style.Width(inputW), style.MaxWidth(style.Fill), style.Height(inputH)).
+					OnChange(func() { answers[qNum] = val.Peek(); a.ActiveQuestion = qNum; a.saveAttempt(att) }).
+					OnFocus(func(in bool) {
+						if in {
+							a.focusQuestion(qNum)
+						}
+					})
 			}
-			r := objs[i].Rect
-			val := answers[qNum]
-			inp := ui.TextInput(c.Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)), &val).
-				Placeholder(strconv.Itoa(qNum)).FontSize(fs-0.5).Padding(2, 8).
-				Absolute().Left(r.X + hPad).Top(r.Y * scaleY).
-				Width(max(float32(40), r.W-2*hPad)).Height(r.H * scaleY)
-			if inp.Changed() {
-				answers[qNum] = val
-				a.ActiveQuestion = qNum
-				a.saveAttempt(att)
-			}
-			if inp.Clicked() {
-				a.ActiveQuestion = qNum
-			}
-		}
+		}).Key("rt-"+keyPrefix).Style(style.FontSize(fs), style.LineHeight(blankLineH), style.Width(style.Fill), style.SelectionColor(selBg))
+		a.wireAnnotatableElement(box, rt, spans, runes, local, fs, weight, blankLineH, keyPrefix, nil)
 	})
 }
 
+func (a *App) focusQuestion(qn int) {
+	if a.ActiveQuestion != qn {
+		a.ActiveQuestion = qn
+		a.answers.Notify()
+	}
+
+}
+
 func (a *App) viewSingleQuestion(
-	c *ui.Context,
 	pal ExamPalette,
 	fs float32,
 	prefix string,
@@ -981,201 +919,216 @@ func (a *App) viewSingleQuestion(
 	answers map[int]string,
 	att *state.Attempt,
 ) {
-	isActive := a.ActiveQuestion == q.Number
-	userVal := answers[q.Number]
 
-	ui.Column(c.Key(fmt.Sprintf("%s-q-%d", prefix, q.Number))).FillWidth().Gap(6).Padding(4, 0, 8, 0).Children(func() {
+	ui.Column().Key(fmt.Sprintf("%s-q-%d", prefix, q.Number)).Style(style.Width(style.Fill), style.Gap(6), style.Padding(4, 0, 8, 0)).Children(func() {
 		// Question number box (Inspera blue rectangular outline when active) + prompt
 		lineH := fs * 1.8
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-			bdr := ui.RGBA(0, 0, 0, 0)
-			if isActive {
-				bdr = pal.ActiveBlue
+		ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
+			bdr := func() style.Color {
+				a.answers.Get()
+				if a.ActiveQuestion == q.Number {
+					return pal.ActiveBlue
+				}
+				return style.RGBA(0, 0, 0, 0)
 			}
-			if ui.Box(c.Key(fmt.Sprintf("qnum-%d", q.Number))).MinWidth(28).Height(lineH).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
-				ui.Text(c, strconv.Itoa(q.Number)).FontSize(fs).Bold().TextColor(pal.Text)
-			}).Clicked() {
-				a.ActiveQuestion = q.Number
-			}
+			ui.Box().Key(fmt.Sprintf("qnum-%d", q.Number)).Style(style.MinWidth(28), style.Height(lineH), style.Padding(0, 5), style.BorderWidth(1.5), style.BorderColor(bdr), style.Radius(2), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Children(func() {
+				ui.Text(strconv.Itoa(q.Number)).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+			}).OnClick(func() {
+				a.focusQuestion(q.Number)
+			})
 
 			if q.Type == "fill" && blankPlaceholderRe.MatchString(q.Prompt) {
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
 				})
 			} else {
-				a.viewAnnotatableTextStyled(c, pal, fs, pal.Text, false, fmt.Sprintf("%s-qp-%d", prefix, q.Number), q.Prompt, att)
+				a.viewAnnotatableTextStyled(pal, fs, pal.Text, false, fmt.Sprintf("%s-qp-%d", prefix, q.Number), q.Prompt, att)
 			}
 		})
 
-		switch q.Type {
-		case "tfng", "ynng":
-			choices := []string{"TRUE", "FALSE", "NOT GIVEN"}
-			if q.Type == "ynng" {
-				choices = []string{"YES", "NO", "NOT GIVEN"}
+		value := ui.NewMemo(func() string { a.answers.Get(); return answers[q.Number] })
+		ui.Dynamic(func() {
+			userVal := answers[q.Number]
+			switch q.Type {
+			case "tfng", "ynng", "mcq", "multi", "match":
+				userVal = value.Get()
 			}
-			ui.Column(c).Padding(0, 0, 0, 34).Gap(2).Children(func() {
-				for _, ch := range choices {
-					selected := userVal == ch
-					bg := ui.RGBA(0, 0, 0, 0)
-					fg := pal.Text
-					if selected {
-						bg = pal.SelectedRowBg
-						fg = pal.SelectedRowFg
+			selVal := ui.NewSignal(userVal)
+			switch q.Type {
+			case "tfng", "ynng":
+				choices := []string{"TRUE", "FALSE", "NOT GIVEN"}
+				if q.Type == "ynng" {
+					choices = []string{"YES", "NO", "NOT GIVEN"}
+				}
+				ui.Column().Style(style.Padding(0, 0, 0, 34), style.Gap(2)).Children(func() {
+					for _, ch := range choices {
+						selected := userVal == ch
+						bg := style.RGBA(0, 0, 0, 0)
+						fg := pal.Text
+						if selected {
+							bg = pal.SelectedRowBg
+							fg = pal.SelectedRowFg
+						}
+						ui.Row().Key(fmt.Sprintf("tf-%d-%s", q.Number, ch)).Style(style.Padding(6, 10), style.Radius(2), style.Background(bg), style.Align(style.Center)).Children(func() {
+							ui.Radio(selVal, ch, ch).Key(fmt.Sprintf("rad-%d-%s", q.Number, ch)).Style(style.TextColor(fg)).OnChange(func() {
+								answers[q.Number] = selVal.Peek()
+								a.ActiveQuestion = q.Number
+								a.saveAttempt(att)
+							})
+						}).OnClick(func() {
+							answers[q.Number] = ch
+							a.ActiveQuestion = q.Number
+							a.saveAttempt(att)
+						})
 					}
-					selVal := userVal
-					if ui.Row(c.Key(fmt.Sprintf("tf-%d-%s", q.Number, ch))).Padding(6, 10).Radius(2).Background(bg).AlignItems(ui.Center).Children(func() {
-						if ui.Radio(c.Key(fmt.Sprintf("rad-%d-%s", q.Number, ch)), &selVal, ch, ch).TextColor(fg).Changed() {
-							answers[q.Number] = selVal
+				})
+
+			case "mcq":
+				ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 34), style.Gap(3)).Children(func() {
+					for _, opt := range q.Options {
+						optVal := opt.Value
+						selected := userVal == optVal
+						bg := style.RGBA(0, 0, 0, 0)
+						fg := pal.Text
+						if selected {
+							bg = pal.SelectedRowBg
+							fg = pal.SelectedRowFg
+						}
+						cleanLabel := stripOptionPrefix(optVal, opt.Label)
+						selectThis := func() {
+							answers[q.Number] = optVal
 							a.ActiveQuestion = q.Number
 							a.saveAttempt(att)
 						}
-					}).Clicked() {
-						answers[q.Number] = ch
-						a.ActiveQuestion = q.Number
-						a.saveAttempt(att)
+						ui.Row().Key(fmt.Sprintf("mcq-%d-%s", q.Number, optVal)).Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(3), style.Background(bg), style.Align(style.Center), style.Gap(8)).Children(func() {
+							ui.Radio(selVal, optVal, optVal).Key(fmt.Sprintf("mrad-%d-%s", q.Number, optVal)).Style(style.FontSize(fs), style.TextColor(fg), style.NoShrink(true)).OnChange(func() {
+								selectThis()
+							})
+							a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
+						})
 					}
-				}
-			})
+				})
 
-		case "mcq":
-			ui.Column(c).FillWidth().Padding(0, 0, 0, 34).Gap(3).Children(func() {
-				for _, opt := range q.Options {
-					optVal := opt.Value
-					selected := userVal == optVal
-					bg := ui.RGBA(0, 0, 0, 0)
-					fg := pal.Text
-					if selected {
-						bg = pal.SelectedRowBg
-						fg = pal.SelectedRowFg
+			case "multi":
+				maxSel := max(1, len(q.Answers))
+				curSet := map[string]bool{}
+				for _, tok := range strings.Split(userVal, ",") {
+					if s := strings.TrimSpace(tok); s != "" {
+						curSet[s] = true
 					}
-					cleanLabel := stripOptionPrefix(optVal, opt.Label)
-					selVal := userVal
-					selectThis := func() {
-						answers[q.Number] = optVal
-						a.ActiveQuestion = q.Number
-						a.saveAttempt(att)
-					}
-					ui.Row(c.Key(fmt.Sprintf("mcq-%d-%s", q.Number, optVal))).FillWidth().Padding(6, 10).Radius(3).Background(bg).AlignItems(ui.Center).Gap(8).Children(func() {
-						if ui.Radio(c.Key(fmt.Sprintf("mrad-%d-%s", q.Number, optVal)), &selVal, optVal, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
-							selectThis()
-						}
-						a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
-					})
 				}
-			})
+				ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 34), style.Gap(3)).Children(func() {
+					for _, opt := range q.Options {
+						optVal := opt.Value
+						checked := curSet[optVal]
+						bg := style.RGBA(0, 0, 0, 0)
+						fg := pal.Text
+						if checked {
+							bg = pal.SelectedRowBg
+							fg = pal.SelectedRowFg
+						}
+						cleanLabel := stripOptionPrefix(optVal, opt.Label)
+						toggleThis := func(nextChecked bool) {
+							if nextChecked && len(curSet) < maxSel {
+								curSet[optVal] = true
+							} else if !nextChecked {
+								delete(curSet, optVal)
+							}
+							keys := make([]string, 0, len(curSet))
+							for k := range curSet {
+								keys = append(keys, k)
+							}
+							sort.Strings(keys)
+							answers[q.Number] = strings.Join(keys, ",")
+							a.ActiveQuestion = q.Number
+							a.saveAttempt(att)
+						}
+						ui.Row().Key(fmt.Sprintf("mul-%d-%s", q.Number, optVal)).Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(3), style.Background(bg), style.Align(style.Center), style.Gap(8)).Children(func() {
+							value := ui.NewSignal(checked)
+							ui.Checkbox(value, optVal).Key(fmt.Sprintf("chk-%d-%s", q.Number, optVal)).Style(style.FontSize(fs), style.TextColor(fg), style.NoShrink(true)).OnChange(func() {
+								if value.Peek() && len(curSet) >= maxSel {
+									value.Set(false)
+									return
+								}
+								toggleThis(value.Peek())
+							})
+							a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
+								toggleThis(!curSet[optVal])
+							})
+						})
+					}
+				})
 
-		case "multi":
-			maxSel := max(1, len(q.Answers))
-			curSet := map[string]bool{}
-			for _, tok := range strings.Split(userVal, ",") {
-				if s := strings.TrimSpace(tok); s != "" {
-					curSet[s] = true
+			case "match":
+				opts := q.Options
+				// Generic fallback if a pack omitted q.Options on a match question:
+				// infer from current passage paragraph labels (A..G) so options are never invisible.
+				if len(opts) == 0 && a.ActiveSection == "reading" && a.ActiveTest != nil {
+					for _, psg := range a.ActiveTest.Reading.Passages {
+						if psg.PartNumber == a.ActivePart {
+							for _, p := range psg.Paragraphs {
+								if lbl := strings.TrimSpace(p.Label); lbl != "" {
+									opts = append(opts, pack.QuestionOption{Value: lbl, Label: lbl})
+								}
+							}
+							break
+						}
+					}
 				}
-			}
-			ui.Column(c).FillWidth().Padding(0, 0, 0, 34).Gap(3).Children(func() {
-				for _, opt := range q.Options {
-					optVal := opt.Value
-					checked := curSet[optVal]
-					bg := ui.RGBA(0, 0, 0, 0)
-					fg := pal.Text
-					if checked {
-						bg = pal.SelectedRowBg
-						fg = pal.SelectedRowFg
+				ui.Row().Style(style.Width(style.Fill), style.Padding(2, 0, 0, 34), style.Wrap(true), style.Gap(6)).Children(func() {
+					for _, opt := range opts {
+						optVal := opt.Value
+						selected := userVal == optVal
+						bg := pal.SurfaceAlt
+						fg := pal.Text
+						bdr := pal.BorderStrong
+						if selected {
+							bg = pal.ActiveBlue
+							fg = style.Hex("#ffffff")
+							bdr = pal.ActiveBlue
+							if a.State.Settings.Contrast == state.ContrastYellowOnBlack {
+								fg = style.Hex("#0a0a00")
+							}
+						}
+						btn := ui.ButtonBase().Key(fmt.Sprintf("mat-%d-%s", q.Number, optVal)).
+							Style(style.MinWidth(34), style.Height(32), style.Padding(0, 10), style.Radius(4), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+						if !selected {
+							btn.Style(style.Hover(style.Background(pal.SelectedRowBg)))
+						}
+						btn.Children(func() {
+							ui.Text(optVal).Style(style.FontSize(fs-1), style.FontWeight(style.Bold), style.TextColor(fg))
+						})
+						btn.OnClick(func() {
+							answers[q.Number] = optVal
+							a.ActiveQuestion = q.Number
+							a.saveAttempt(att)
+						})
 					}
-					cleanLabel := stripOptionPrefix(optVal, opt.Label)
-					toggleThis := func(nextChecked bool) {
-						if nextChecked && len(curSet) < maxSel {
-							curSet[optVal] = true
-						} else if !nextChecked {
-							delete(curSet, optVal)
-						}
-						keys := make([]string, 0, len(curSet))
-						for k := range curSet {
-							keys = append(keys, k)
-						}
-						sort.Strings(keys)
-						answers[q.Number] = strings.Join(keys, ",")
-						a.ActiveQuestion = q.Number
-						a.saveAttempt(att)
-					}
-					ui.Row(c.Key(fmt.Sprintf("mul-%d-%s", q.Number, optVal))).FillWidth().Padding(6, 10).Radius(3).Background(bg).AlignItems(ui.Center).Gap(8).Children(func() {
-						if ui.Checkbox(c.Key(fmt.Sprintf("chk-%d-%s", q.Number, optVal)), &checked, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
-							toggleThis(checked)
-						}
-						a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
-							toggleThis(!curSet[optVal])
+				})
+
+			default: // standalone fill
+				if !blankPlaceholderRe.MatchString(q.Prompt) {
+					val := ui.NewSignal(userVal)
+					ui.Row().Style(style.Padding(0, 0, 0, 34)).Children(func() {
+						ui.TextInput(val).Placeholder(fmt.Sprintf("Answer %d", q.Number)).Key(fmt.Sprintf("in-%d", q.Number)).Style(style.Width(220)).OnChange(func() {
+							answers[q.Number] = val.Peek()
+							a.ActiveQuestion = q.Number
+							a.saveAttempt(att)
+						}).OnFocus(func(in bool) {
+							if in {
+								a.focusQuestion(q.Number)
+							}
 						})
 					})
 				}
-			})
-
-		case "match":
-			opts := q.Options
-			// Generic fallback if a pack omitted q.Options on a match question:
-			// infer from current passage paragraph labels (A..G) so options are never invisible.
-			if len(opts) == 0 && a.ActiveSection == "reading" && a.ActiveTest != nil {
-				for _, psg := range a.ActiveTest.Reading.Passages {
-					if psg.PartNumber == a.ActivePart {
-						for _, p := range psg.Paragraphs {
-							if lbl := strings.TrimSpace(p.Label); lbl != "" {
-								opts = append(opts, pack.QuestionOption{Value: lbl, Label: lbl})
-							}
-						}
-						break
-					}
-				}
 			}
-			ui.Row(c).FillWidth().Padding(2, 0, 0, 34).Wrap().Gap(6).Children(func() {
-				for _, opt := range opts {
-					optVal := opt.Value
-					selected := userVal == optVal
-					bg := pal.SurfaceAlt
-					fg := pal.Text
-					bdr := pal.BorderStrong
-					if selected {
-						bg = pal.ActiveBlue
-						fg = ui.Hex("#ffffff")
-						bdr = pal.ActiveBlue
-						if a.State.Settings.Contrast == state.ContrastYellowOnBlack {
-							fg = ui.Hex("#0a0a00")
-						}
-					}
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("mat-%d-%s", q.Number, optVal))).
-						MinWidth(34).Height(32).Padding(0, 10).Radius(4).
-						Background(bg).Border(1, bdr).Center().Cursor(ui.CursorPointer)
-					if !selected && btn.Hovered() {
-						btn.Background(pal.SelectedRowBg)
-					}
-					btn.Children(func() {
-						ui.Text(c, optVal).FontSize(fs - 1).Bold().TextColor(fg)
-					})
-					if btn.Clicked() {
-						answers[q.Number] = optVal
-						a.ActiveQuestion = q.Number
-						a.saveAttempt(att)
-					}
-				}
-			})
-
-		default: // standalone fill
-			if !blankPlaceholderRe.MatchString(q.Prompt) {
-				val := userVal
-				ui.Row(c).Padding(0, 0, 0, 34).Children(func() {
-					if ui.TextInput(c.Key(fmt.Sprintf("in-%d", q.Number)), &val).Placeholder(fmt.Sprintf("Answer %d", q.Number)).Width(220).Changed() {
-						answers[q.Number] = val
-						a.ActiveQuestion = q.Number
-						a.saveAttempt(att)
-					}
-				})
-			}
-		}
+		})
 	})
 }
 
 // viewSharedMultiGroup renders an Official IELTS "Choose TWO/THREE letters" group
 // as a single unified checkbox list with combined question number badges and live counter.
 func (a *App) viewSharedMultiGroup(
-	c *ui.Context,
 	pal ExamPalette,
 	fs float32,
 	prefix string,
@@ -1239,47 +1192,47 @@ func (a *App) viewSharedMultiGroup(
 		a.saveAttempt(att)
 	}
 
-	ui.Column(c.Key(fmt.Sprintf("%s-smul-%s", prefix, g.ID))).FillWidth().Gap(8).Padding(4, 0, 8, 0).Children(func() {
+	ui.Column().Key(fmt.Sprintf("%s-smul-%s", prefix, g.ID)).Style(style.Width(style.Fill), style.Gap(8), style.Padding(4, 0, 8, 0)).Children(func() {
 		// Combined Q# badges + stem + selection counter
 		lineH := fs * 1.8
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(8).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Start), style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(4), style.NoShrink(true)).Children(func() {
 					for _, q := range g.Questions {
 						qn := q.Number
 						bdr := pal.Border
 						if a.ActiveQuestion == qn {
 							bdr = pal.ActiveBlue
 						}
-						if ui.Box(c.Key(fmt.Sprintf("smqn-%d", qn))).MinWidth(28).Height(lineH).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
-							ui.Text(c, strconv.Itoa(qn)).FontSize(fs).Bold().TextColor(pal.Text)
-						}).Clicked() {
-							a.ActiveQuestion = qn
-						}
+						ui.Box().Key(fmt.Sprintf("smqn-%d", qn)).Style(style.MinWidth(28), style.Height(lineH), style.Padding(0, 5), style.BorderWidth(1.5), style.BorderColor(bdr), style.Radius(2), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Children(func() {
+							ui.Text(strconv.Itoa(qn)).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+						}).OnClick(func() {
+							a.focusQuestion(qn)
+						})
 					}
 				})
 				if stem != "" {
-					a.viewAnnotatableTextStyled(c, pal, fs, pal.Text, false, fmt.Sprintf("%s-smstem-%s", prefix, g.ID), stem, att)
+					a.viewAnnotatableTextStyled(pal, fs, pal.Text, false, fmt.Sprintf("%s-smstem-%s", prefix, g.ID), stem, att)
 				}
 			})
 
 			cntBg := pal.SurfaceAlt
 			cntFg := pal.TextSecondary
 			if len(curSet) == maxSel {
-				cntBg = ui.Hex("#ecfdf5")
-				cntFg = ui.Hex("#047857")
+				cntBg = style.Hex("#ecfdf5")
+				cntFg = style.Hex("#047857")
 			}
-			ui.Box(c).Padding(3, 9).Radius(999).Background(cntBg).Shrink(0).Children(func() {
-				ui.Textf(c, "%d / %d selected", len(curSet), maxSel).FontSize(11.5).Bold().TextColor(cntFg)
+			ui.Box().Style(style.Padding(3, 9), style.Radius(999), style.Background(cntBg), style.NoShrink(true)).Children(func() {
+				ui.Textf("%d / %d selected", len(curSet), maxSel).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(cntFg))
 			})
 		})
 
 		// Single unified checkbox option list
-		ui.Column(c).FillWidth().Gap(3).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
 			for _, opt := range opts {
 				optVal := opt.Value
 				checked := curSet[optVal]
-				bg := ui.RGBA(0, 0, 0, 0)
+				bg := style.RGBA(0, 0, 0, 0)
 				fg := pal.Text
 				if checked {
 					bg = pal.SelectedRowBg
@@ -1298,11 +1251,16 @@ func (a *App) viewSharedMultiGroup(
 					}
 					applySet(next)
 				}
-				ui.Row(c.Key(fmt.Sprintf("smul-%s-%s", g.ID, optVal))).FillWidth().Padding(7, 10).Radius(4).Background(bg).AlignItems(ui.Center).Gap(8).Children(func() {
-					if ui.Checkbox(c.Key(fmt.Sprintf("smchk-%s-%s", g.ID, optVal)), &checked, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
-						toggleThis(checked)
-					}
-					a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-smopt-%s-%s", prefix, g.ID, optVal), cleanLabel, att, func() {
+				ui.Row().Key(fmt.Sprintf("smul-%s-%s", g.ID, optVal)).Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(4), style.Background(bg), style.Align(style.Center), style.Gap(8)).Children(func() {
+					value := ui.NewSignal(checked)
+					ui.Checkbox(value, optVal).Key(fmt.Sprintf("smchk-%s-%s", g.ID, optVal)).Style(style.FontSize(fs), style.TextColor(fg), style.NoShrink(true)).OnChange(func() {
+						if value.Peek() && len(curSet) >= maxSel {
+							value.Set(false)
+							return
+						}
+						toggleThis(value.Peek())
+					})
+					a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-smopt-%s-%s", prefix, g.ID, optVal), cleanLabel, att, func() {
 						toggleThis(!curSet[optVal])
 					})
 				})
@@ -1311,7 +1269,7 @@ func (a *App) viewSharedMultiGroup(
 	})
 }
 
-func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt) {
+func (a *App) viewExamFooter(pal ExamPalette, att *state.Attempt) {
 	// Collect part groups
 	type partNav struct {
 		num   int
@@ -1350,17 +1308,18 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 		}
 	}
 
-	ui.Row(c).FillWidth().Height(54).Shrink(0).Background(pal.Surface).BorderWidth(1, 0, 0, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
-		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Padding(0, 8).Children(func() {
-			ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(6).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Height(54), style.NoShrink(true), style.Background(pal.Surface), style.BorderColor(pal.Border), style.Align(style.Stretch), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Padding(0, 8)).Children(func() {
+			ui.Row().Style(style.Height(style.Fill), style.Align(style.Stretch), style.Gap(6)).Children(func() {
 				for _, pn := range parts {
 					isActivePart := pn.num == a.ActivePart
-					topColor := ui.RGBA(0, 0, 0, 0)
+					topColor := style.RGBA(0, 0, 0, 0)
 					if isActivePart {
 						topColor = pal.ActiveBlue
 					}
 					switchToPart := func() {
 						a.ActivePart = pn.num
+						a.page.Notify()
 						a.AnnUI.Reset()
 						if len(pn.qNums) > 0 {
 							a.ActiveQuestion = pn.qNums[0]
@@ -1371,35 +1330,30 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 					// Whole Part tab is clickable when inactive OR in Writing mode
 					wholeTabClickable := !isActivePart || a.ActiveSection == "writing"
 
-					partRow := ui.Row(c.Key(fmt.Sprintf("fpart-%d", pn.num))).
-						FillHeight().BorderWidth(2.5, 0, 0, 0).BorderColor(topColor).
-						Padding(0, 14).AlignItems(ui.Center).Gap(10)
+					partRow := ui.Row().Key(fmt.Sprintf("fpart-%d", pn.num)).
+						Style(style.Height(style.Fill), style.BorderColor(topColor), style.Padding(0, 14), style.Align(style.Center), style.Gap(10), style.BorderWidth(2.5, 0, 0, 0))
 					if a.ActiveSection == "writing" {
-						partRow.MinWidth(168)
+						partRow.Style(style.MinWidth(168))
 					} else if !isActivePart {
-						partRow.MinWidth(132)
+						partRow.Style(style.MinWidth(132))
 					}
 					if wholeTabClickable {
-						partRow.Cursor(ui.CursorPointer)
-						if partRow.Hovered() {
-							partRow.Background(pal.SurfaceAlt)
-						}
+						partRow.Style(style.Cursor(style.CursorPointer))
+						partRow.Style(style.Hover(style.Background(pal.SurfaceAlt)))
 					}
 
 					partRow.Children(func() {
 						if wholeTabClickable {
-							ui.Text(c, pn.label).FontSize(13.5).Bold().TextColor(pal.Text)
+							ui.Text(pn.label).Style(style.FontSize(13.5), style.FontWeight(style.Bold), style.TextColor(pal.Text))
 						} else {
-							lblPill := ui.Box(c.Key(fmt.Sprintf("ftab-%d", pn.num))).Padding(6, 10).Radius(6).Cursor(ui.CursorPointer)
-							if lblPill.Hovered() {
-								lblPill.Background(pal.SurfaceAlt)
-							}
+							lblPill := ui.Box().Key(fmt.Sprintf("ftab-%d", pn.num)).Style(style.Padding(6, 10), style.Radius(6), style.Cursor(style.CursorPointer))
+							lblPill.Style(style.Hover(style.Background(pal.SurfaceAlt)))
 							lblPill.Children(func() {
-								ui.Text(c, pn.label).FontSize(13.5).Bold().TextColor(pal.Text)
+								ui.Text(pn.label).Style(style.FontSize(13.5), style.FontWeight(style.Bold), style.TextColor(pal.Text))
 							})
-							if lblPill.Clicked() {
+							lblPill.OnClick(func() {
 								switchToPart()
-							}
+							})
 						}
 
 						if a.ActiveSection == "writing" {
@@ -1407,9 +1361,9 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 							if (pn.num == 1 && scoring.CountWords(att.WritingTask1) > 0) || (pn.num == 2 && scoring.CountWords(att.WritingTask2) > 0) {
 								done = 1
 							}
-							ui.Textf(c, "%d of 1", done).FontSize(12).TextColor(pal.TextSecondary)
+							ui.Textf("%d of 1", done).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
 						} else if isActivePart {
-							ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+							ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
 								for _, qn := range pn.qNums {
 									answered := strings.TrimSpace(answers[qn]) != ""
 									current := a.ActiveQuestion == qn
@@ -1417,21 +1371,21 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 									if answered {
 										barColor = pal.AttemptedGreen
 									}
-									bdr := ui.RGBA(0, 0, 0, 0)
+									bdr := style.RGBA(0, 0, 0, 0)
 									if current {
 										bdr = pal.ActiveBlue
 									}
-									qTile := ui.Column(c.Key(fmt.Sprintf("qpill-%d", qn))).MinWidth(26).Height(32).Center().Gap(2).Border(1.5, bdr).Radius(3).Cursor(ui.CursorPointer)
-									if !current && qTile.Hovered() {
-										qTile.Background(pal.SurfaceAlt)
+									qTile := ui.Column().Key(fmt.Sprintf("qpill-%d", qn)).Style(style.MinWidth(26), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Gap(2), style.BorderWidth(1.5), style.BorderColor(bdr), style.Radius(3), style.Cursor(style.CursorPointer))
+									if !current {
+										qTile.Style(style.Hover(style.Background(pal.SurfaceAlt)))
 									}
 									qTile.Children(func() {
-										ui.Box(c).Width(16).Height(2.5).Background(barColor).Radius(1)
-										ui.Text(c, strconv.Itoa(qn)).FontSize(12).TextColor(pal.Text)
+										ui.Box().Style(style.Width(16), style.Height(2.5), style.Background(barColor), style.Radius(1))
+										ui.Text(strconv.Itoa(qn)).Style(style.FontSize(12), style.TextColor(pal.Text))
 									})
-									if qTile.Clicked() {
-										a.ActiveQuestion = qn
-									}
+									qTile.OnClick(func() {
+										a.focusQuestion(qn)
+									})
 								}
 							})
 						} else {
@@ -1441,12 +1395,12 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 									ansCount++
 								}
 							}
-							ui.Textf(c, "%d of %d", ansCount, len(pn.qNums)).FontSize(12).TextColor(pal.TextSecondary)
+							ui.Textf("%d of %d", ansCount, len(pn.qNums)).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
 						}
 					})
 
-					if wholeTabClickable && partRow.Clicked() {
-						switchToPart()
+					if wholeTabClickable {
+						partRow.OnClick(switchToPart)
 					}
 				}
 			})
@@ -1467,22 +1421,30 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 				allQs = append(allQs, qRef{part: pn.num, num: qn})
 			}
 		}
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(6).Padding(0, 8).Children(func() {
+		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(6), style.Padding(0, 8)).Children(func() {
 			canPrev := (a.ActiveSection == "writing" && a.ActivePart > 1) || (a.ActiveSection != "writing" && curIdx > 0)
 			prevBg := pal.SurfaceAlt
 			prevFg := pal.Text
 			if !canPrev {
 				prevFg = pal.TextMuted
 			}
-			prevBtn := ui.ButtonBase(c.Key("nav-prev")).Width(36).Height(34).Radius(6).
-				Background(prevBg).Border(1, pal.Border).Center().Cursor(ui.CursorPointer)
-			if canPrev && prevBtn.Hovered() {
-				prevBtn.Background(pal.SelectedRowBg)
+			prevBtn := ui.ButtonBase().Key("nav-prev").Style(style.Width(36), style.Height(34), style.Radius(6), style.Background(prevBg), style.BorderWidth(1), style.BorderColor(pal.Border), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+			if canPrev {
+				prevBtn.Style(style.Hover(style.Background(pal.SelectedRowBg)))
 			}
 			prevBtn.Children(func() {
-				ui.Icon(c, svgArrowLeft).Size(15, 15).TextColor(prevFg)
+				ui.Icon(svgArrowLeft).Style(style.Width(15), style.Height(15), style.TextColor(prevFg))
 			})
-			if prevBtn.Clicked() {
+			prevBtn.OnClick(func() {
+				part := a.ActivePart
+				defer func() {
+					if a.ActivePart != part {
+						a.AnnUI.Reset()
+						a.page.Notify()
+					} else {
+						a.answers.Notify()
+					}
+				}()
 				if a.ActiveSection == "writing" {
 					if a.ActivePart > 1 {
 						a.ActivePart--
@@ -1492,24 +1454,32 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 					a.ActivePart = prev.part
 					a.ActiveQuestion = prev.num
 				}
-			}
+			})
 
 			canNext := (a.ActiveSection == "writing" && a.ActivePart < 2) || (a.ActiveSection != "writing" && ((curIdx >= 0 && curIdx+1 < len(allQs)) || (curIdx < 0 && len(allQs) > 0)))
 			nextBg := pal.ActiveBlue
-			nextFg := ui.Hex("#ffffff")
+			nextFg := style.Hex("#ffffff")
 			if a.State.Settings.Contrast == state.ContrastYellowOnBlack {
-				nextFg = ui.Hex("#0a0a00")
+				nextFg = style.Hex("#0a0a00")
 			}
 			if !canNext {
 				nextBg = pal.SurfaceAlt
 				nextFg = pal.TextMuted
 			}
-			nextBtn := ui.ButtonBase(c.Key("nav-next")).Width(36).Height(34).Radius(6).
-				Background(nextBg).Border(1, pal.Border).Center().Cursor(ui.CursorPointer)
+			nextBtn := ui.ButtonBase().Key("nav-next").Style(style.Width(36), style.Height(34), style.Radius(6), style.Background(nextBg), style.BorderWidth(1), style.BorderColor(pal.Border), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
 			nextBtn.Children(func() {
-				ui.Icon(c, svgArrowRight).Size(15, 15).TextColor(nextFg)
+				ui.Icon(svgArrowRight).Style(style.Width(15), style.Height(15), style.TextColor(nextFg))
 			})
-			if nextBtn.Clicked() {
+			nextBtn.OnClick(func() {
+				part := a.ActivePart
+				defer func() {
+					if a.ActivePart != part {
+						a.AnnUI.Reset()
+						a.page.Notify()
+					} else {
+						a.answers.Notify()
+					}
+				}()
 				if a.ActiveSection == "writing" {
 					if a.ActivePart < 2 {
 						a.ActivePart++
@@ -1522,27 +1492,29 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 					a.ActivePart = allQs[0].part
 					a.ActiveQuestion = allQs[0].num
 				}
-			}
+			})
 		})
 
-		if ui.Box(c.Key("footer-submit")).Width(68).FillHeight().Background(pal.SubmitTileBg).BorderWidth(0, 0, 0, 1).BorderColor(pal.Border).Center().Children(func() {
-			ui.Text(c, "✓").FontSize(18).Bold().TextColor(pal.Text)
-		}).Clicked() {
+		ui.Box().Key("footer-submit").Style(style.Width(68), style.Height(style.Fill), style.Background(pal.SubmitTileBg), style.BorderColor(pal.Border), style.Align(style.Center), style.Justify(style.Center), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+			ui.Text("✓").Style(style.FontSize(18), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+		}).OnClick(func() {
 			a.ConfirmSubmit = true
-		}
+			a.page.Notify()
+		})
 	})
 }
 
-func (a *App) viewOptionsOverlay(c *ui.Context, pal ExamPalette) {
-	ui.Column(c).Fill().Background(pal.Surface).AlignItems(ui.Center).Padding(28, 24).Children(func() {
-		ui.Column(c).Width(640).MaxWidthPercent(95).Gap(20).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+func (a *App) viewOptionsOverlay(pal ExamPalette) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Surface), style.Align(style.Center), style.Padding(28, 24)).Children(func() {
+		ui.Column().Style(style.Width(640), style.MaxWidth(style.Percent(95)), style.Gap(20)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 				if a.OptionsSub != "root" {
-					if ui.Button(c.Key("opt-back"), "‹ Options").Clicked() {
+					ui.Button("‹ Options").Key("opt-back").OnClick(func() {
 						a.OptionsSub = "root"
-					}
+						a.page.Notify()
+					})
 				} else {
-					ui.Spacer(c)
+					ui.Spacer()
 				}
 				title := "Options"
 				if a.OptionsSub == "contrast" {
@@ -1550,41 +1522,46 @@ func (a *App) viewOptionsOverlay(c *ui.Context, pal ExamPalette) {
 				} else if a.OptionsSub == "size" {
 					title = "Text size"
 				}
-				ui.Text(c, title).FontSize(22).Bold().TextColor(pal.Text)
-				if ui.Button(c.Key("opt-close"), "×").Clicked() {
+				ui.Text(title).Style(style.FontSize(22), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+				ui.Button("×").Key("opt-close").OnClick(func() {
 					a.OptionsOpen = false
-				}
+					a.page.Notify()
+				})
 			})
 
 			switch a.OptionsSub {
 			case "root":
-				if ui.Box(c.Key("opt-submit")).FillWidth().Padding(13, 18).Radius(4).Background(ui.Hex("#e31837")).Children(func() {
-					ui.Text(c, "Go to submission page").FontSize(14).Bold().TextColor(ui.Hex("#ffffff"))
-				}).Clicked() {
+				ui.Box().Key("opt-submit").Style(style.Width(style.Fill), style.Padding(13, 18), style.Radius(4), style.Background(style.Hex("#e31837"))).Children(func() {
+					ui.Text("Go to submission page").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Hex("#ffffff")))
+				}).OnClick(func() {
 					a.OptionsOpen = false
 					a.ConfirmSubmit = true
-				}
+					a.page.Notify()
+				})
 
-				ui.Column(c).Border(1, pal.Border).Radius(4).Children(func() {
-					if ui.Row(c.Key("opt-contrast")).Padding(14, 16).Justify(ui.SpaceBetween).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-						ui.Text(c, "Contrast").FontSize(14).TextColor(pal.Text)
-						ui.Text(c, string(a.State.Settings.Contrast)+" ›").FontSize(13).TextColor(pal.TextSecondary)
-					}).Clicked() {
+				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
+					ui.Row().Key("opt-contrast").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+						ui.Text("Contrast").Style(style.FontSize(14), style.TextColor(pal.Text))
+						ui.Text(string(a.State.Settings.Contrast)+" ›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
+					}).OnClick(func() {
 						a.OptionsSub = "contrast"
-					}
-					if ui.Row(c.Key("opt-size")).Padding(14, 16).Justify(ui.SpaceBetween).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-						ui.Text(c, "Text size").FontSize(14).TextColor(pal.Text)
-						ui.Text(c, string(a.State.Settings.TextSize)+" ›").FontSize(13).TextColor(pal.TextSecondary)
-					}).Clicked() {
+						a.page.Notify()
+					})
+					ui.Row().Key("opt-size").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+						ui.Text("Text size").Style(style.FontSize(14), style.TextColor(pal.Text))
+						ui.Text(string(a.State.Settings.TextSize)+" ›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
+					}).OnClick(func() {
 						a.OptionsSub = "size"
-					}
-					if ui.Row(c.Key("opt-hide")).Padding(14, 16).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, "Hide screen").FontSize(14).TextColor(pal.Text)
-						ui.Text(c, "›").FontSize(13).TextColor(pal.TextSecondary)
-					}).Clicked() {
+						a.page.Notify()
+					})
+					ui.Row().Key("opt-hide").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween)).Children(func() {
+						ui.Text("Hide screen").Style(style.FontSize(14), style.TextColor(pal.Text))
+						ui.Text("›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
+					}).OnClick(func() {
 						a.OptionsOpen = false
 						a.HideScreen = true
-					}
+						a.page.Notify()
+					})
 				})
 
 			case "contrast":
@@ -1596,18 +1573,19 @@ func (a *App) viewOptionsOverlay(c *ui.Context, pal ExamPalette) {
 					{state.ContrastWhiteOnBlack, "White on black"},
 					{state.ContrastYellowOnBlack, "Yellow on black"},
 				}
-				ui.Column(c).Border(1, pal.Border).Radius(4).Children(func() {
+				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
 					for _, o := range opts {
 						sel := a.State.Settings.Contrast == o.v
-						if ui.Row(c.Key("c-"+string(o.v))).Padding(14, 16).Justify(ui.SpaceBetween).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-							ui.Text(c, o.l).FontSize(14).TextColor(pal.Text)
+						ui.Row().Key("c-"+string(o.v)).Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+							ui.Text(o.l).Style(style.FontSize(14), style.TextColor(pal.Text))
 							if sel {
-								ui.Text(c, "✓").FontSize(14).Bold().TextColor(pal.ActiveBlue)
+								ui.Text("✓").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.ActiveBlue))
 							}
-						}).Clicked() {
+						}).OnClick(func() {
 							a.State.Settings.Contrast = o.v
+							a.page.Notify()
 							_ = a.State.Save()
-						}
+						})
 					}
 				})
 
@@ -1620,18 +1598,19 @@ func (a *App) viewOptionsOverlay(c *ui.Context, pal ExamPalette) {
 					{state.TextSizeLarge, "Large"},
 					{state.TextSizeExtraLarge, "Extra large"},
 				}
-				ui.Column(c).Border(1, pal.Border).Radius(4).Children(func() {
+				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
 					for _, o := range opts {
 						sel := a.State.Settings.TextSize == o.v
-						if ui.Row(c.Key("s-"+string(o.v))).Padding(14, 16).Justify(ui.SpaceBetween).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-							ui.Text(c, o.l).FontSize(14).TextColor(pal.Text)
+						ui.Row().Key("s-"+string(o.v)).Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+							ui.Text(o.l).Style(style.FontSize(14), style.TextColor(pal.Text))
 							if sel {
-								ui.Text(c, "✓").FontSize(14).Bold().TextColor(pal.ActiveBlue)
+								ui.Text("✓").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.ActiveBlue))
 							}
-						}).Clicked() {
+						}).OnClick(func() {
 							a.State.Settings.TextSize = o.v
+							a.page.Notify()
 							_ = a.State.Save()
-						}
+						})
 					}
 				})
 			}
@@ -1639,7 +1618,7 @@ func (a *App) viewOptionsOverlay(c *ui.Context, pal ExamPalette) {
 	})
 }
 
-func (a *App) viewConfirmSubmit(c *ui.Context, pal ExamPalette, att *state.Attempt) {
+func (a *App) viewConfirmSubmit(pal ExamPalette, att *state.Attempt) {
 	isFinal := a.ExamMode == "single" || a.ActiveSection == "writing"
 	nextLabel := "Submit & View Results"
 	if !isFinal {
@@ -1650,22 +1629,29 @@ func (a *App) viewConfirmSubmit(c *ui.Context, pal ExamPalette, att *state.Attem
 		}
 	}
 
-	ui.Column(c).Fill().Center().Background(pal.Surface).Children(func() {
-		ui.Column(c).Width(460).Padding(24).Radius(8).Background(pal.SurfaceAlt).Border(1, pal.Border).Gap(16).Children(func() {
-			ui.Text(c, "Submit Section?").FontSize(18).Bold().TextColor(pal.Text)
-			ui.Text(c, "Once you continue, you can review full answers, explanations, and word-synced audio on the Results screen.").FontSize(13).TextColor(pal.TextSecondary)
-			ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-				if ui.Button(c.Key("sub-cancel"), "Return to Test").Clicked() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Background(pal.Surface)).Children(func() {
+		ui.Column().Style(style.Width(460), style.Padding(24), style.Radius(8), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Gap(16)).Children(func() {
+			ui.Text("Submit Section?").Style(style.FontSize(18), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+			ui.Text("Once you continue, you can review full answers, explanations, and word-synced audio on the Results screen.").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
+			ui.Row().Style(style.Justify(style.End), style.Gap(8)).Children(func() {
+				ui.Button("Return to Test").Key("sub-cancel").OnClick(func() {
 					a.ConfirmSubmit = false
-				}
-				if ui.PrimaryButton(c.Key("sub-ok"), nextLabel).Clicked() {
+					a.page.Notify()
+				})
+				ui.PrimaryButton(nextLabel).Key("sub-ok").OnClick(func() {
 					a.ConfirmSubmit = false
+					a.page.Notify()
 					a.ExamPaused = false
 					a.Audio.Close()
+					a.syncPlayback()
 					a.saveAttempt(att)
 					a.RecordPracticeSubmission(a.ActiveSection)
 					if isFinal {
 						a.ResultsTab = a.ActiveSection
+						a.ReviewFocusQ = 0
+						a.ReviewWrongOnly = false
+						a.ReviewReadingPart = 1
+						a.resetReviewScroll()
 						a.ReviewPart = 1
 						if a.ResultsTab == "listening" {
 							a.loadPartAudio(1)
@@ -1680,7 +1666,7 @@ func (a *App) viewConfirmSubmit(c *ui.Context, pal ExamPalette, att *state.Attem
 						a.ActivePart = 1
 						a.NotesOpen = false
 					}
-				}
+				})
 			})
 		})
 	})

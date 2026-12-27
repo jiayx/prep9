@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/state"
 )
@@ -59,17 +60,17 @@ func TestBuildInlineBlankSpans_LayoutWrapping(t *testing.T) {
 		objD := (inputH - fs*0.72) / 2
 		objH := inputH - objD
 
-		spans := buildInlineBlankSpans(flat, blankRunes, fs, pal.Text, 0, objW, objH, objD, pal, nil, false, 0, 0, ui.RGBA(0, 0, 0, 0))
-		layout := ui.ShapeRichText(spans, ui.Font{Size: fs, LineHeight: blankLineH}, 480)
-		objs := layout.Objects()
+		spans := buildInlineBlankSpans(flat, blankRunes, fs, pal.Text, 0, objW, objH, objD, pal, nil)
+		layout := ui.ShapeRichText(spans, s.Of(s.FontSize(fs), s.LineHeight(blankLineH)), 480)
+		objs := inlineBoxes(layout)
 		if len(objs) != len(qNums) {
 			t.Fatalf("expected %d objects, got %d", len(qNums), len(objs))
 		}
-		if len(layout.Lines()) != 1 {
-			t.Fatalf("expected single line for short sentence with blank, got %d lines", len(layout.Lines()))
+		if len(layout.Lines) != 1 {
+			t.Fatalf("expected single line for short sentence with blank, got %d lines", len(layout.Lines))
 		}
-		if objs[0].Rect.X <= 0 {
-			t.Fatalf("expected blank to flow after prefix text, got X=%v", objs[0].Rect.X)
+		if objs[0].X <= 0 {
+			t.Fatalf("expected blank to flow after prefix text, got X=%v", objs[0].X)
 		}
 	})
 
@@ -90,20 +91,32 @@ func TestBuildInlineBlankSpans_LayoutWrapping(t *testing.T) {
 			objD := (inputH - fs*0.72) / 2
 			objH := inputH - objD
 
-			spans := buildInlineBlankSpans(flat, blankRunes, fs, pal.Text, 0, objW, objH, objD, pal, anns, true, 0, 6, ui.RGBA(59, 130, 246, 0.28))
-			layout := ui.ShapeRichText(spans, ui.Font{Size: fs, LineHeight: blankLineH}, width)
-			objs := layout.Objects()
+			spans := buildInlineBlankSpans(flat, blankRunes, fs, pal.Text, 0, objW, objH, objD, pal, anns)
+			layout := ui.ShapeRichText(spans, s.Of(s.FontSize(fs), s.LineHeight(blankLineH)), width)
+			objs := inlineBoxes(layout)
 			if len(objs) != len(qNums) {
 				t.Fatalf("width=%v: expected %d objects, got %d", width, len(qNums), len(objs))
 			}
 			for i, o := range objs {
-				if o.Rect.W <= 0 || o.Rect.H <= 0 {
-					t.Fatalf("width=%v obj[%d]: invalid size %+v", width, i, o.Rect)
+				if o.W <= 0 || o.H <= 0 {
+					t.Fatalf("width=%v obj[%d]: invalid size %+v", width, i, o)
 				}
-				if o.Rect.X < 0 || o.Rect.X+o.Rect.W > width+2 {
-					t.Fatalf("width=%v obj[%d]: overflows line width (rect=%+v)", width, i, o.Rect)
+				if o.X < 0 || o.X+o.W > width+2 {
+					t.Fatalf("width=%v obj[%d]: overflows line width (rect=%+v)", width, i, o)
 				}
 			}
 		}
 	})
+}
+
+func inlineBoxes(layout *ui.TextLayout) []ui.Rect {
+	var boxes []ui.Rect
+	for _, line := range layout.Lines {
+		for _, glyph := range line.Glyphs {
+			if glyph.Object {
+				boxes = append(boxes, ui.Rect{X: glyph.X, Y: line.Y, W: glyph.Advance, H: line.Height})
+			}
+		}
+	}
+	return boxes
 }

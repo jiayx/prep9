@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,160 +29,110 @@ type segmentedTab struct {
 	Label string
 }
 
-// viewSegmentedTabs renders a borderless Apple/macOS-style segmented control:
-// clearly contrasted tinted track + crisp white active pill, constant font weight (zero click jitter).
-func viewSegmentedTabs(c *ui.Context, keyPrefix, activeID string, tabs []segmentedTab, fontSize float32) string {
+// The signal owns keyboard and pointer selection. Notify the caller only
+// when the user actually chooses another tab.
+func viewSegmentedTabs(key, active string, tabs []segmentedTab, size float32, pick func(string)) {
 	if len(tabs) == 0 {
-		return ""
-	}
-	t := c.Theme()
-	wp := workspacePalette(c)
-	if fontSize <= 0 {
-		fontSize = 12.5
+		return
 	}
 	idx := 0
 	for i, tab := range tabs {
-		if tab.ID == activeID {
+		if tab.ID == active {
 			idx = i
 			break
 		}
 	}
-	trackBg := ui.RGBA(15, 23, 42, 0.055)
-	activeBg := ui.Hex("#ffffff")
-	activeFg := t.Text
-	if wp.IsDark {
-		trackBg = ui.RGBA(255, 255, 255, 0.07)
-		activeBg = ui.Hex("#334155")
-		activeFg = ui.Hex("#f8fafc")
+	if size <= 0 {
+		size = 12.5
 	}
-
-	parts := ui.SegmentedBase(c.Key(keyPrefix), &idx, len(tabs))
-	parts.Track.Padding(3).Radius(8).Background(trackBg).Gap(2).AlignItems(ui.Center).Children(func() {
-		for i, tab := range tabs {
-			active := i == idx
-			seg := parts.Segment(i).Padding(4, 12).Radius(6).Cursor(ui.CursorPointer)
-			fg := t.TextMuted
-			if active {
-				fg = activeFg
-				seg.Background(activeBg).Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.12))
-			} else if seg.Hovered() {
-				fg = t.Text
-			}
-			seg.Children(func() {
-				ui.Text(c, tab.Label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine()
+	track := s.RGBA(15, 23, 42, .055)
+	bg, fg := s.Hex("#ffffff"), s.Palette.Text
+	if workspacePalette().IsDark {
+		track = s.RGBA(255, 255, 255, .07)
+		bg, fg = s.Hex("#334155"), s.Hex("#f8fafc")
+	}
+	selected := ui.NewSignal(idx)
+	parts := ui.SegmentedBase(selected)
+	parts.Group.Key(key).Style(s.Padding(3), s.Radius(8), s.Background(track), s.Gap(2), s.Align(s.Center)).
+		OnChange(func() { pick(tabs[selected.Peek()].ID) }).Children(func() {
+		for _, tab := range tabs {
+			parts.Segment().Style(s.Padding(4, 12), s.Radius(6), s.Cursor(s.CursorPointer),
+				s.TextColor(s.Palette.TextMuted), s.Hover(s.TextColor(s.Palette.Text)),
+				s.Checked(s.TextColor(fg), s.Background(bg), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(15, 23, 42, .12)}))).Children(func() {
+				ui.Text(tab.Label).Style(s.FontSize(size), s.FontWeight(500), s.SingleLine(true))
 			})
 		}
 	})
-	if parts.Track.Changed() && idx >= 0 && idx < len(tabs) {
-		return tabs[idx].ID
-	}
-	return ""
 }
 
-// viewBackIconButton renders a compact unified back-arrow icon button for Exam and Review headers.
-func viewBackIconButton(c *ui.Context, key string, bg, hoverBg, bdr, fg ui.Color) bool {
-	btn := ui.ButtonBase(c.Key(key)).Padding(6, 8).Radius(6).
-		Border(1, bdr).Background(bg).Cursor(ui.CursorPointer).Tooltip("Back to Library")
-	if btn.Hovered() {
-		btn.Background(hoverBg)
-	}
-	btn.Children(func() {
-		ui.Icon(c, svgBackArrow).Size(14, 14).TextColor(fg)
+func viewBackIconButton(key string, bg, hoverBg, bdr, fg s.Color) ui.Element {
+	btn := ui.ButtonBase().Key(key).Style(s.Padding(6, 8), s.Radius(6), s.BorderWidth(1), s.BorderColor(bdr), s.Background(bg), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg))).Tooltip("Back to Library")
+	btn.Children(func() { ui.Icon(svgBackArrow).Style(s.Width(14), s.Height(14), s.TextColor(fg)) })
+	return btn
+}
+
+func (a *App) viewPlayPauseButton(key string, bg, hoverBg s.Color) {
+	ui.ButtonBase().Key(key).KeepFocus().Label("Play / Pause").
+		Style(s.Width(36), s.Height(30), s.Radius(6), s.Background(bg), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg))).
+		Tooltip("Play / Pause (Space)").OnClick(a.toggleAudio).Children(func() {
+		ui.Dynamic(func() {
+			icon := svgPlayIcon
+			if a.playback.Get().playing {
+				icon = svgPauseIcon
+			}
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#ffffff")))
+		})
 	})
-	return btn.Clicked()
 }
 
-// viewPlayPauseButton renders a fixed-width icon play/pause button so toggling never shifts neighbor layout.
-func (a *App) viewPlayPauseButton(c *ui.Context, key string, bg, hoverBg ui.Color) {
-	showPause := a.Audio.Playing() || (a.Scrubbing && a.ScrubWasPlaying)
-	btn := ui.ButtonBase(c.Key(key)).Width(36).Height(30).Radius(6).Background(bg).Cursor(ui.CursorPointer).Tooltip("Play / Pause (Space)")
-	if btn.Hovered() {
-		btn.Background(hoverBg)
-	}
-	btn.Children(func() {
-		if showPause {
-			ui.Icon(c, svgPauseIcon).Size(14, 14).TextColor(ui.Hex("#ffffff"))
-		} else {
-			ui.Icon(c, svgPlayIcon).Size(14, 14).TextColor(ui.Hex("#ffffff"))
-		}
-	})
-	if btn.Clicked() {
-		a.Audio.Toggle()
-	}
-}
-
-// viewAudioScrubSlider renders a glitch-free audio timeline slider (pauses while dragging, seeks once on release).
-// If width > 0 it uses a fixed width; otherwise it grows to fill remaining row space.
-func (a *App) viewAudioScrubSlider(c *ui.Context, key string, width float32, timeFg, durFg ui.Color, boldTime bool) {
-	pos := a.Audio.Position()
-	dur := a.Audio.Duration()
-	durSec := dur.Seconds()
-	if durSec < 1 {
-		durSec = 1
-	}
-	displaySec := pos.Seconds()
-	if a.Scrubbing {
-		displaySec = a.ScrubPos
-	}
-
-	tEl := ui.Text(c, formatDuration(time.Duration(displaySec*float64(time.Second)))).FontSize(12).TextColor(timeFg)
+func (a *App) viewAudioScrubSlider(key string, width float32, timeFg, durFg s.Color, boldTime bool) {
+	// Changing digits must not move the track under a dragging pointer.
+	clockStyle := s.Of(s.Width(39), s.NoShrink(true), s.SingleLine(true), s.FontSize(12))
+	elapsed := ui.Text(func() string { return formatDuration(time.Duration(a.playTime.Get() * float64(time.Second))) }).Style(clockStyle, s.TextColor(timeFg))
 	if boldTime {
-		tEl.Bold()
+		elapsed.Style(s.FontWeight(s.Bold))
 	}
-
-	slVal := displaySec
-	sl := ui.Slider(c.Key(key), &slVal, 0, durSec)
-	if width > 0 {
-		sl.Width(width)
-	} else {
-		sl.Grow(1)
-	}
-
-	_, pressing := sl.PressedButton()
-	if pressing || sl.Pressed() {
-		if !a.Scrubbing {
-			a.Scrubbing = true
-			a.ScrubWasPlaying = a.Audio.Playing()
-			a.Audio.Pause()
-		}
-		a.ScrubPos = slVal
-	} else if a.Scrubbing {
-		a.Scrubbing = false
-		target := time.Duration(a.ScrubPos * float64(time.Second))
-		if a.ScrubWasPlaying {
-			a.Audio.SeekAndPlay(target)
+	duration := ui.NewMemo(func() time.Duration { return a.playback.Get().duration })
+	ui.Dynamic(func() {
+		slider := ui.Slider(a.playTime, 0, max(1, duration.Get().Seconds())).Key(key).KeepFocus().Label("Playback position")
+		if width > 0 {
+			slider.Style(s.Width(width))
 		} else {
-			a.Audio.Seek(target)
+			slider.Style(s.Grow(1))
 		}
-	} else if sl.Changed() {
-		a.Audio.Seek(time.Duration(slVal * float64(time.Second)))
-	}
-
-	ui.Text(c, formatDuration(dur)).FontSize(12).TextColor(durFg)
+		slider.OnPress(a.scrub).OnChange(func() {
+			if !a.Scrubbing {
+				a.Audio.Seek(time.Duration(a.playTime.Peek() * float64(time.Second)))
+				a.syncPlayback()
+			}
+		})
+	})
+	ui.Text(func() string { return formatDuration(duration.Get()) }).Style(clockStyle, s.TextColor(durFg))
 }
 
-// viewSpeedButton cycles playback speed cleanly across 0.85x -> 1x -> 1.15x -> 1.25x with fixed width.
-func (a *App) viewSpeedButton(c *ui.Context, key string) {
-	spd := fmt.Sprintf("%.2gx", a.Audio.Speed())
-	if ui.Button(c.Key(key), spd).Width(48).Clicked() {
-		next := 1.0
+func (a *App) viewSpeedButton(key string) {
+	// Mouse clicks on the transport keep Space bound to playback or to
+	// the active answer field. The controls still accept keyboard focus.
+	ui.Button(func() string { return fmt.Sprintf("%gx", a.playback.Get().speed) }).Key(key).KeepFocus().Style(s.Width(54)).OnClick(func() {
+		speed := a.Audio.Speed()
 		switch {
-		case a.Audio.Speed() < 0.95:
-			next = 1.0
-		case a.Audio.Speed() < 1.1:
-			next = 1.15
-		case a.Audio.Speed() < 1.2:
-			next = 1.25
+		case speed < .95:
+			speed = 1
+		case speed < 1.1:
+			speed = 1.15
+		case speed < 1.2:
+			speed = 1.25
 		default:
-			next = 0.85
+			speed = .85
 		}
-		a.Audio.SetSpeed(next)
-	}
+		a.Audio.SetSpeed(speed)
+		a.syncPlayback()
+	})
 }
 
 // viewKeywordsToggle renders the shared Review answer-keyword highlight pill toggle.
-func (a *App) viewKeywordsToggle(c *ui.Context, key string) {
-	wp := workspacePalette(c)
+func (a *App) viewKeywordsToggle(key string) {
+	wp := workspacePalette()
 	kwBg := wp.ChipBg
 	kwFg := wp.ChipFg
 	kwBdr := wp.SubtleBdr
@@ -192,32 +143,30 @@ func (a *App) viewKeywordsToggle(c *ui.Context, key string) {
 		kwBdr = wp.AmberBdr
 		lbl = "Keywords: On"
 	}
-	btn := ui.Box(c.Key(key)).Padding(4, 10).Radius(999).Background(kwBg).Border(1, kwBdr).Cursor(ui.CursorPointer)
+	btn := ui.Box().Key(key).Style(s.Padding(4, 10), s.Radius(999), s.Background(kwBg), s.BorderWidth(1), s.BorderColor(kwBdr), s.Cursor(s.CursorPointer))
 	btn.Children(func() {
-		ui.Text(c, lbl).FontSize(11).Bold().TextColor(kwFg)
+		ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(kwFg))
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.HighlightKeywords = !a.HighlightKeywords
-	}
+		a.page.Notify()
+	})
 }
 
 // viewToastOverlay renders a native floating bottom-right toast notification that auto-dismisses
 // without shifting any page layout.
-func (a *App) viewToastOverlay(c *ui.Context) {
+func (a *App) viewToastOverlay() {
+	c := ui.Current()
 	if a.ToastMsg == "" {
 		return
 	}
-	now := c.Now()
-	if !a.ToastUntil.IsZero() {
-		rem := a.ToastUntil.Sub(now)
-		if rem <= 0 {
-			a.ToastMsg = ""
-			return
-		}
-		c.After(rem)
+	dismiss := func() {
+		a.ToastMsg = ""
+		a.toast.Notify()
 	}
+	ui.OnCleanup(c.After(3500*time.Millisecond, dismiss))
 
-	winW, winH := c.Size()
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	const toastW float32 = 340
 	const toastH float32 = 44
 	x := winW - toastW - 22
@@ -229,38 +178,31 @@ func (a *App) viewToastOverlay(c *ui.Context) {
 		y = 64
 	}
 
-	dotColor := ui.Hex("#16a34a")
+	dotColor := s.Hex("#16a34a")
 	if a.ToastIsErr {
-		dotColor = ui.Hex("#dc2626")
+		dotColor = s.Hex("#dc2626")
 	}
 
-	wp := workspacePalette(c)
-	toastBg := ui.Hex("#0f172a")
-	toastBdr := ui.Hex("#1e293b")
-	toastHover := ui.Hex("#1e293b")
+	wp := workspacePalette()
+	toastBg := s.Hex("#0f172a")
+	toastBdr := s.Hex("#1e293b")
+	toastHover := s.Hex("#1e293b")
 	if wp.IsDark {
-		toastBg = ui.Hex("#1e293b")
-		toastBdr = ui.Hex("#475569")
-		toastHover = ui.Hex("#334155")
+		toastBg = s.Hex("#1e293b")
+		toastBdr = s.Hex("#475569")
+		toastHover = s.Hex("#334155")
 	}
 
-	ui.Overlay(c, func() {
-		ui.Row(c.Key("app-toast")).Absolute().Left(x).Top(y).Width(toastW).
-			Padding(10, 14).Radius(10).Background(toastBg).
-			Border(1, toastBdr).Shadow(0, 8, 24, 0, ui.RGBA(15, 23, 42, 0.28)).
-			AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Box(c).Width(8).Height(8).Radius(999).Background(dotColor).Shrink(0)
-			ui.Text(c, a.ToastMsg).FontSize(12.5).TextColor(ui.Hex("#f8fafc")).Grow(1).MinWidth(0)
-			closeBtn := ui.ButtonBase(c.Key("toast-close")).Padding(2, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
-			if closeBtn.Hovered() {
-				closeBtn.Background(toastHover)
-			}
+	ui.Overlay(func() {
+		ui.Row().Key("app-toast").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(toastW), s.Padding(10, 14), s.Radius(10), s.Background(toastBg), s.BorderWidth(1), s.BorderColor(toastBdr), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: s.RGBA(15, 23, 42, 0.28)}), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(dotColor), s.NoShrink(true))
+			ui.Text(a.ToastMsg).Style(s.FontSize(12.5), s.TextColor(s.Hex("#f8fafc")), s.Grow(1), s.MinWidth(0))
+			closeBtn := ui.ButtonBase().Key("toast-close").Style(s.Padding(2, 6), s.Radius(4), s.Cursor(s.CursorPointer), s.NoShrink(true))
+			closeBtn.Style(s.Hover(s.Background(toastHover)))
 			closeBtn.Children(func() {
-				ui.Text(c, "×").FontSize(13).TextColor(ui.Hex("#94a3b8"))
+				ui.Text("×").Style(s.FontSize(13), s.TextColor(s.Hex("#94a3b8")))
 			})
-			if closeBtn.Clicked() {
-				a.ToastMsg = ""
-			}
+			closeBtn.OnClick(dismiss)
 		})
 	})
 }

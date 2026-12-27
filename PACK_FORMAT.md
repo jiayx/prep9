@@ -97,7 +97,7 @@ Maps each listening part number (`"1"`–`"4"`) to an array matching `part.trans
 ```
 - `s` and `e` are the start of the first word and the end of the last word, in seconds from the beginning of the packaged recording.
 - `w` contains one `[startSec, endSec]` pair per word returned by `strings.Fields(line.Text)`. Each interval must satisfy `0 <= startSec < endSec <= audioDuration`. Intervals may touch but must never overlap, including across lines.
-- Use the playable timeline of the packaged file, including intentional leading silence. Keep the word timings independent of decoder-specific MP3 padding.
+- Use the playable timeline reported by the decoder, including intentional leading silence. MyGo handles gapless MP3 decoding and seeking. Applying a second offset in the client or in the word timings shifts the highlighting.
 
 ### Verifying a listening pack
 
@@ -120,13 +120,15 @@ python3 scripts/build_listening_pack.py staging/cam20-t2 output/cam20-t2.zip
 python3 scripts/listening_mp3.py output/cam20-t2.zip
 ```
 
-Use a working copy. Both `--fix` and the four-part pack builder repair an unused pointer only in an empty, unprotected MPEG-1 Layer III first frame. They check the entire decoded float32 audio with FFmpeg before replacing a file. An unsafe cut stops the build. Choose an independent cut point or re-encode from the original, then recheck the timings. The builder verifies the ZIP before publishing it. Recompute the catalog size and SHA-256 from the final ZIP.
+Use a working copy. Both `--fix` and the four-part pack builder repair an unused pointer only in an empty, unprotected MPEG-1 Layer III first frame. They also remove a trailing ID3v1 tag when it starts exactly after a complete MP3 frame. With go-mp3/pcm v0.4.0 this tag can cause the last frame to be skipped. Both tools verify the entire decoded float32 audio with FFmpeg before replacing a file. An unsafe cut stops the build. Choose an independent cut point or re-encode from the original, then recheck the timings. The builder verifies the ZIP before publishing it. Recompute the catalog size and SHA-256 from the final ZIP.
 
-Run the native checks against a directory containing extracted, word-synced listening packs. These check transcript structure, timing bounds, question markers and audio decoding at each marker. They cannot detect omitted sentences or decide whether a marker points to the right evidence.
+Run the native checks against a directory containing extracted, word-synced listening packs. These check transcript structure, timing bounds, highlight visibility, question markers, decoding at each marker and the last playable frame. A file without a frame count can have an estimated duration. If the end check fails, compare a full sequential decode with the reported length and verify the MP3 frame count in the pack. Keep word timings on the original playable clock. Check missing sentences and the meaning of each marker against the recording separately.
 
 ```sh
 PREP9_LISTENING_PACKS=/path/to/packs go test ./internal/app -run '^TestListeningPacks$' -count=1 -v
 ```
+
+For release checks, prefix this command with `PREP9_FULL_DECODE=1`. This decodes every track from the start, compares the frame count with the advertised length and checks that seeking to the middle and back to zero reproduces the same samples as sequential playback.
 
 ---
 

@@ -3,12 +3,14 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
@@ -530,24 +532,24 @@ func utf16Len(s string) int {
 	return n
 }
 
-func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool, matches []evidenceMatch, focusQ int) ([]ui.Span, []reviewHitRange) {
+func buildReviewHighlightedSpans(text string, fs float32, fg style.Color, kw map[string]bool, matches []evidenceMatch, focusQ int) ([]ui.Span, []reviewHitRange) {
 	return buildReviewHighlightedSpansWithPalette(text, fs, fg, kw, matches, focusQ, WorkspacePalette{
-		EvBg:      ui.Hex("#fef08a"),
-		EvFg:      ui.Hex("#713f12"),
-		EvFocusBg: ui.Hex("#dbeafe"),
-		EvFocusFg: ui.Hex("#1e3a8a"),
-		EvBadgeBg: ui.Hex("#fde68a"),
-		EvBadgeFg: ui.Hex("#92400e"),
+		EvBg:      style.Hex("#fef08a"),
+		EvFg:      style.Hex("#713f12"),
+		EvFocusBg: style.Hex("#dbeafe"),
+		EvFocusFg: style.Hex("#1e3a8a"),
+		EvBadgeBg: style.Hex("#fde68a"),
+		EvBadgeFg: style.Hex("#92400e"),
 	})
 }
 
-func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color, kw map[string]bool, matches []evidenceMatch, focusQ int, wp WorkspacePalette) ([]ui.Span, []reviewHitRange) {
+func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg style.Color, kw map[string]bool, matches []evidenceMatch, focusQ int, wp WorkspacePalette) ([]ui.Span, []reviewHitRange) {
 	if len(kw) == 0 && len(matches) == 0 {
-		return []ui.Span{{Text: text, Size: fs, Color: fg}}, nil
+		return []ui.Span{{Text: text, Style: style.Of(style.FontSize(fs), style.TextColor(fg))}}, nil
 	}
 	runes := []rune(text)
 	if len(runes) == 0 {
-		return []ui.Span{{Text: text, Size: fs, Color: fg}}, nil
+		return []ui.Span{{Text: text, Style: style.Of(style.FontSize(fs), style.TextColor(fg))}}, nil
 	}
 
 	// Track per-rune question ownership (focused question wins overlaps) and keyword mask.
@@ -599,17 +601,11 @@ func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color
 		for _, qn := range qs {
 			tag := fmt.Sprintf(" Q%d ", qn)
 			sp := ui.Span{
-				Text:       tag,
-				Size:       fs - 2.5,
-				Weight:     700,
-				Background: wp.EvBadgeBg,
-				Color:      wp.EvBadgeFg,
-				Radius:     3,
-				PaddingY:   0.5,
+				Text:  tag,
+				Style: style.Of(style.FontSize(fs-2.5), style.FontWeight(700), style.Background(wp.EvBadgeBg), style.TextColor(wp.EvBadgeFg), style.Radius(3), style.Padding(0.5, 0)),
 			}
 			if qn == focusQ {
-				sp.Background = ui.Hex("#2563eb")
-				sp.Color = ui.Hex("#ffffff")
+				sp.Style = style.Of(sp.Style, style.Background(style.Hex("#2563eb")), style.TextColor(style.Hex("#ffffff")))
 			}
 			uLen := utf16Len(tag)
 			hits = append(hits, reviewHitRange{QNum: qn, UTF16Start: uPos, UTF16End: uPos + uLen})
@@ -618,7 +614,7 @@ func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color
 
 			// Tiny separator space after badge
 			sep := " "
-			spans = append(spans, ui.Span{Text: sep, Size: fs, Color: fg})
+			spans = append(spans, ui.Span{Text: sep, Style: style.Of(style.FontSize(fs), style.TextColor(fg))})
 			uPos += 1
 		}
 	}
@@ -633,23 +629,14 @@ func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color
 		if splitHere {
 			if i > segStart {
 				segText := string(runes[segStart:i])
-				sp := ui.Span{Text: segText, Size: fs, Color: fg}
+				sp := ui.Span{Text: segText, Style: style.Of(style.FontSize(fs), style.TextColor(fg))}
 				qn := qOwner[segStart]
-				if qn > 0 {
-					if qn == focusQ {
-						sp.Background = wp.EvFocusBg
-						sp.Color = wp.EvFocusFg
-					} else {
-						sp.Background = wp.EvBg
-						sp.Color = wp.EvFg
+				if qn > 0 || kwMask[segStart] {
+					bg, fg := wp.EvBg, wp.EvFg
+					if qn > 0 && qn == focusQ {
+						bg, fg = wp.EvFocusBg, wp.EvFocusFg
 					}
-					sp.Radius = 2
-					sp.PaddingY = 0.5
-				} else if kwMask[segStart] {
-					sp.Background = wp.EvBg
-					sp.Color = wp.EvFg
-					sp.Radius = 2
-					sp.PaddingY = 0.5
+					sp.Style = style.Of(sp.Style, style.Background(bg), style.TextColor(fg), style.Radius(2), style.Padding(.5, 0))
 				}
 				uLen := utf16Len(segText)
 				if qn > 0 {
@@ -667,32 +654,32 @@ func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color
 	return spans, hits
 }
 
-func buildKeywordHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool) []ui.Span {
+func buildKeywordHighlightedSpans(text string, fs float32, fg style.Color, kw map[string]bool) []ui.Span {
 	spans, _ := buildReviewHighlightedSpans(text, fs, fg, kw, nil, 0)
 	return spans
 }
 
 type speakerStyle struct {
-	bg ui.Color
-	fg ui.Color
+	bg style.Color
+	fg style.Color
 }
 
 var speakerPalette = []speakerStyle{
-	{bg: ui.Hex("#eef2ff"), fg: ui.Hex("#3730a3")}, // Indigo
-	{bg: ui.Hex("#ecfdf5"), fg: ui.Hex("#047857")}, // Emerald
-	{bg: ui.Hex("#fffbeb"), fg: ui.Hex("#b45309")}, // Amber
-	{bg: ui.Hex("#faf5ff"), fg: ui.Hex("#7e22ce")}, // Purple
-	{bg: ui.Hex("#fff1f2"), fg: ui.Hex("#be123c")}, // Rose
-	{bg: ui.Hex("#ecfeff"), fg: ui.Hex("#0e7490")}, // Cyan
+	{bg: style.Hex("#eef2ff"), fg: style.Hex("#3730a3")}, // Indigo
+	{bg: style.Hex("#ecfdf5"), fg: style.Hex("#047857")}, // Emerald
+	{bg: style.Hex("#fffbeb"), fg: style.Hex("#b45309")}, // Amber
+	{bg: style.Hex("#faf5ff"), fg: style.Hex("#7e22ce")}, // Purple
+	{bg: style.Hex("#fff1f2"), fg: style.Hex("#be123c")}, // Rose
+	{bg: style.Hex("#ecfeff"), fg: style.Hex("#0e7490")}, // Cyan
 }
 
 var speakerPaletteDark = []speakerStyle{
-	{bg: ui.Hex("#1e2a4a"), fg: ui.Hex("#a5b4fc")}, // Indigo
-	{bg: ui.Hex("#0f2e24"), fg: ui.Hex("#6ee7b7")}, // Emerald
-	{bg: ui.Hex("#33250b"), fg: ui.Hex("#fcd34d")}, // Amber
-	{bg: ui.Hex("#2e1a47"), fg: ui.Hex("#d8b4fe")}, // Purple
-	{bg: ui.Hex("#3b1520"), fg: ui.Hex("#fda4af")}, // Rose
-	{bg: ui.Hex("#0f2d38"), fg: ui.Hex("#67e8f9")}, // Cyan
+	{bg: style.Hex("#1e2a4a"), fg: style.Hex("#a5b4fc")}, // Indigo
+	{bg: style.Hex("#0f2e24"), fg: style.Hex("#6ee7b7")}, // Emerald
+	{bg: style.Hex("#33250b"), fg: style.Hex("#fcd34d")}, // Amber
+	{bg: style.Hex("#2e1a47"), fg: style.Hex("#d8b4fe")}, // Purple
+	{bg: style.Hex("#3b1520"), fg: style.Hex("#fda4af")}, // Rose
+	{bg: style.Hex("#0f2d38"), fg: style.Hex("#67e8f9")}, // Cyan
 }
 
 func speakerColorMap(lines []pack.TranscriptLine, isDark bool) map[string]speakerStyle {
@@ -718,13 +705,14 @@ func speakerColorMap(lines []pack.TranscriptLine, isDark bool) map[string]speake
 	return m
 }
 
-func (a *App) viewResults(c *ui.Context) {
+func (a *App) viewResults() {
+	c := ui.Current()
 	if a.ActiveTest == nil {
 		a.Screen = ScreenHome
 		return
 	}
-	t := c.Theme()
-	wp := workspacePalette(c)
+
+	wp := workspacePalette()
 	bar := c.TitleBar()
 	att := a.activeAttempt()
 	lScore := scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
@@ -736,44 +724,46 @@ func (a *App) viewResults(c *ui.Context) {
 		a.ResultsTab = "reading"
 	}
 
-	leftPad := max(bar.Left+12, 20)
-	hdrH := max(bar.Height+12, 56)
-
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
 		// Modern Native Review Header
-		ui.Row(c).FillWidth().Height(hdrH).Shrink(0).Padding(0, 20, 0, leftPad).Background(t.Surface).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).DragWindow().Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				if viewBackIconButton(c, "res-back", t.Surface, wp.RowHover, t.Border, t.TextMuted) {
+		ui.Row().Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
+			b := bar.Get()
+			return style.Of(style.Height(max(b.Height+12, 56)), style.Padding(0, max(b.Right+12, 20), 0, max(b.Left+12, 20)))
+		}), style.NoShrink(true), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(12)).Children(func() {
+				viewBackIconButton("res-back", style.Palette.Surface, wp.RowHover, style.Palette.Border, style.Palette.TextMuted).OnClick(func() {
 					a.Audio.Close()
+					a.syncPlayback()
 					a.Screen = ScreenHome
-				}
-				ui.Text(c, a.ActiveTest.Title+" — Review").FontSize(15.5).Bold().TextColor(t.Text)
+					a.page.Notify()
+				})
+				ui.Text(a.ActiveTest.Title+" — Review").Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 			})
 
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
 				if hasListening {
-					ui.Box(c).Padding(4, 11).Radius(999).Background(wp.BlueBg).Border(1, wp.BlueBdr).Children(func() {
-						ui.Textf(c, "Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).FontSize(12).Bold().TextColor(wp.BlueFg)
+					ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.BlueBg), style.BorderWidth(1), style.BorderColor(wp.BlueBdr)).Children(func() {
+						ui.Textf("Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
 					})
 				}
-				ui.Box(c).Padding(4, 11).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
-					ui.Textf(c, "Reading %d/%d", rScore.RawScore, rScore.Total).FontSize(12).Bold().TextColor(wp.GreenFg)
+				ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr)).Children(func() {
+					ui.Textf("Reading %d/%d", rScore.RawScore, rScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
 				})
 				if a.ResultsTab == "reading" || a.ResultsTab == "listening" {
-					if ui.Button(c.Key("res-exp-md"), "Export MD").Clicked() {
+					ui.Button("Export MD").Key("res-exp-md").OnClick(func() {
 						if a.ResultsTab == "reading" {
 							a.ExportReviewMarkdown(a.ActiveTest.Title, "reading", rScore)
 						} else {
 							a.ExportReviewMarkdown(a.ActiveTest.Title, "listening", lScore)
 						}
-					}
+					})
 				}
 				if a.ConfirmResetPackID == a.ActiveTest.ID {
-					if ui.Button(c.Key("res-rst-cancel"), "Cancel").Clicked() {
+					ui.Button("Cancel").Key("res-rst-cancel").OnClick(func() {
 						a.ConfirmResetPackID = ""
-					}
-					if ui.Button(c.Key("res-rst-ok"), "Confirm Restart").TextColor(t.Danger).Clicked() {
+						a.page.Notify()
+					})
+					ui.Button("Confirm Restart").Key("res-rst-ok").Style(style.TextColor(style.Palette.Danger)).OnClick(func() {
 						if !hasListening {
 							_ = a.State.ResetAttempt(a.ActiveTest.ID)
 							a.ConfirmResetPackID = ""
@@ -781,17 +771,18 @@ func (a *App) viewResults(c *ui.Context) {
 						} else {
 							a.RestartTest(a.ActiveTest.ID)
 						}
-					}
+					})
 				} else {
-					if ui.Button(c.Key("res-rst"), "Restart Test").Clicked() {
+					ui.Button("Restart Test").Key("res-rst").OnClick(func() {
 						a.ConfirmResetPackID = a.ActiveTest.ID
-					}
+						a.page.Notify()
+					})
 				}
 			})
 		})
 
 		// Prominent Score & Band Conversion Banner
-		ui.Row(c).FillWidth().Padding(14, 24).Background(t.Background).Gap(14).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(14, 24), style.Background(style.Palette.Background), style.Gap(14)).Children(func() {
 			lPct := 0.0
 			if lScore.Total > 0 {
 				lPct = float64(lScore.RawScore) / float64(lScore.Total)
@@ -805,53 +796,53 @@ func (a *App) viewResults(c *ui.Context) {
 
 			if hasListening {
 				// Listening Score Card
-				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "LISTENING").FontSize(11).Bold().TextColor(t.TextMuted)
-						ui.Textf(c, "Band %.1f", lScore.Band).FontSize(20).Bold().TextColor(wp.BlueFg)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 16), style.Radius(10), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Gap(6)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+						ui.Text("LISTENING").Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+						ui.Textf("Band %.1f", lScore.Band).Style(style.FontSize(20), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
 					})
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Textf(c, "%d / %d Correct", lScore.RawScore, lScore.Total).FontSize(13).Bold().TextColor(t.Text)
-						ui.Textf(c, "%.0f%%", lPct*100).FontSize(12).TextColor(t.TextMuted)
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+						ui.Textf("%d / %d Correct", lScore.RawScore, lScore.Total).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+						ui.Textf("%.0f%%", lPct*100).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
-					ui.Progress(c, lPct).FillWidth()
+					ui.ProgressBar(lPct).Style(style.Width(style.Fill))
 				})
 			}
 
 			// Reading Score Card
-			ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "READING").FontSize(11).Bold().TextColor(t.TextMuted)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 16), style.Radius(10), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+					ui.Text("READING").Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 					if rScore.Total >= 35 {
-						ui.Textf(c, "Band %.1f", rScore.Band).FontSize(20).Bold().TextColor(wp.GreenFg)
+						ui.Textf("Band %.1f", rScore.Band).Style(style.FontSize(20), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
 					} else {
-						ui.Textf(c, "%.0f%% Accuracy", rPct*100).FontSize(18).Bold().TextColor(wp.GreenFg)
+						ui.Textf("%.0f%% Accuracy", rPct*100).Style(style.FontSize(18), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
 					}
 				})
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Textf(c, "%d / %d Correct", rScore.RawScore, rScore.Total).FontSize(13).Bold().TextColor(t.Text)
-					ui.Textf(c, "%.0f%%", rPct*100).FontSize(12).TextColor(t.TextMuted)
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+					ui.Textf("%d / %d Correct", rScore.RawScore, rScore.Total).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+					ui.Textf("%.0f%%", rPct*100).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				})
-				ui.Progress(c, rPct).FillWidth()
+				ui.ProgressBar(rPct).Style(style.Width(style.Fill))
 			})
 
 			if hasWriting {
 				// Writing Summary Card
-				writingAccent := ui.Hex("#7e22ce")
+				writingAccent := style.Hex("#7e22ce")
 				if wp.IsDark {
-					writingAccent = ui.Hex("#c084fc")
+					writingAccent = style.Hex("#c084fc")
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "WRITING").FontSize(11).Bold().TextColor(t.TextMuted)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 16), style.Radius(10), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Gap(6)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+						ui.Text("WRITING").Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 						if w1Words+w2Words == 0 {
-							ui.Text(c, "Not Attempted").FontSize(15).Bold().TextColor(t.TextMuted)
+							ui.Text("Not Attempted").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 						} else {
-							ui.Text(c, "Self-Review").FontSize(15).Bold().TextColor(writingAccent)
+							ui.Text("Self-Review").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(writingAccent))
 						}
 					})
-					ui.Textf(c, "Task 1: %d words  ·  Task 2: %d words", w1Words, w2Words).FontSize(12.5).TextColor(t.Text).FillWidth()
-					ui.Text(c, "Compare your essays with Band 8.5 samples").FontSize(12).TextColor(t.TextMuted).FillWidth()
+					ui.Textf("Task 1: %d words  ·  Task 2: %d words", w1Words, w2Words).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text), style.Width(style.Fill))
+					ui.Text("Compare your essays with Band 8.5 samples").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
 				})
 			}
 		})
@@ -866,26 +857,30 @@ func (a *App) viewResults(c *ui.Context) {
 			sectionTabs = append(sectionTabs, segmentedTab{ID: "writing", Label: "Writing & Samples"})
 		}
 		if len(sectionTabs) > 1 {
-			ui.Row(c).FillWidth().Padding(10, 24).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Children(func() {
-				if picked := viewSegmentedTabs(c, "rtab", a.ResultsTab, sectionTabs, 13); picked != "" {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(10, 24), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				viewSegmentedTabs("rtab", a.ResultsTab, sectionTabs, 13, func(picked string) {
 					a.ResultsTab = picked
+					a.resetReviewScroll()
+					a.ReviewFocusQ = 0
 					if picked == "listening" {
 						a.loadPartAudio(a.ReviewPart)
 					} else {
 						a.Audio.Pause()
+						a.syncPlayback()
 					}
-				}
+					a.page.Notify()
+				})
 			})
 		}
 
 		// Content
 		switch a.ResultsTab {
 		case "listening":
-			a.viewResultsListening(c, lScore)
+			a.viewResultsListening(lScore)
 		case "reading":
-			a.viewResultsReading(c, rScore)
+			a.viewResultsReading(rScore)
 		default:
-			a.viewResultsWriting(c)
+			a.viewResultsWriting()
 		}
 	})
 }
@@ -1054,6 +1049,7 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 	var prevExtraAnchors []listeningQAnchor
 	var prevAnchor *listeningQAnchor
 	var prevAnswersKey string
+	var focusedQuotes []listeningQAnchor
 
 	answersKey := func(ans []string) string {
 		norm := make([]string, 0, len(ans))
@@ -1066,10 +1062,12 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 		return strings.Join(norm, ",")
 	}
 
-	for _, d := range partDetails {
+	for i, d := range partDetails {
 		anchor := listeningQAnchor{LineIdx: -1, WordStart: -1, WordEnd: -1}
 		curAnsKey := answersKey(d.CorrectAnswers)
-		sameGroupAsPrev := prevAnchor != nil && len(d.CorrectAnswers) >= 2 && curAnsKey != "" && curAnsKey == prevAnswersKey
+		sameGroupAsPrev := i > 0 && prevAnchor != nil && len(d.CorrectAnswers) >= 2 &&
+			curAnsKey != "" && curAnsKey == prevAnswersKey &&
+			partDetails[i-1].Number+1 == d.Number && slices.Equal(partDetails[i-1].Options, d.Options)
 
 		// Tier 1: Quoted evidence in explanation
 		segs := extractListeningQuoteSegments(d.Explanation)
@@ -1084,6 +1082,10 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			if li >= 0 {
 				anc := listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
 				matchedSegAnchors = append(matchedSegAnchors, anc)
+				if d.Number == focusQ && len(d.CorrectAnswers) == 1 && len(segs) > 1 &&
+					slices.Equal(lineNorm[li][ws:we], qToks) {
+					focusedQuotes = append(focusedQuotes, anc)
+				}
 				if sc > bestScore {
 					bestScore = sc
 					anchor = anc
@@ -1100,16 +1102,21 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 				}
 				return matchedSegAnchors[i].WordStart < matchedSegAnchors[j].WordStart
 			})
+			matchedSegAnchors = slices.CompactFunc(matchedSegAnchors, func(a, b listeningQAnchor) bool {
+				return a.LineIdx == b.LineIdx && a.WordStart == b.WordStart
+			})
 			anchor = matchedSegAnchors[0]
 			nextExtraAnchors = matchedSegAnchors[1:]
 		}
 
-		// Tier 1b: Shared multi-select sibling inheritance (e.g. Q24 inherits Q23's second evidence quote)
-		if anchor.LineIdx < 0 && sameGroupAsPrev {
+		// Some packs repeat both quotes on each question. Consume the next
+		// piece of evidence even when we found the first one a second time.
+		if sameGroupAsPrev && (anchor.LineIdx < prevAnchor.LineIdx ||
+			anchor.LineIdx == prevAnchor.LineIdx && anchor.WordStart <= prevAnchor.WordStart) {
 			if len(prevExtraAnchors) > 0 {
 				anchor = prevExtraAnchors[0]
 				nextExtraAnchors = prevExtraAnchors[1:]
-			} else if prevAnchor != nil {
+			} else if anchor.LineIdx < 0 {
 				anchor = *prevAnchor
 			}
 		}
@@ -1201,15 +1208,32 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			prevAnchor = &ancCopy
 			prevExtraAnchors = nextExtraAnchors
 			prevAnswersKey = curAnsKey
+		} else {
+			prevAnchor = nil
 		}
 	}
 
+	// A question and the reply that explains its answer can be separate
+	// quotes. Show both on focus, with one badge and one playback target.
+	// Leave shared multi-select quotes to their individual questions.
+	next, hasNext := qToAnchor[focusQ+1]
+	for _, span := range focusedQuotes {
+		if hasNext && (span.LineIdx > next.LineIdx ||
+			span.LineIdx == next.LineIdx && span.WordEnd > next.WordStart) {
+			continue
+		}
+		words := lineWordQ[span.LineIdx]
+		for wi := span.WordStart; wi < span.WordEnd; wi++ {
+			if words[wi] == 0 {
+				words[wi] = focusQ
+			}
+		}
+	}
 	return qToAnchor, lineQNums, lineWordQ, lineWordBadges
 }
 
-func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewResultsListening(lScore scoring.SectionScore) {
+	wp := workspacePalette()
 	var part *pack.ListeningPart
 	for i := range a.ActiveTest.Listening.Parts {
 		if a.ActiveTest.Listening.Parts[i].PartNumber == a.ReviewPart {
@@ -1235,7 +1259,6 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 	endQ := part.PartNumber * 10
 	partKeywords := collectAnswerKeywords(lScore.Details, startQ, endQ)
 	qToAnchor, lineQNums, lineWordQ, lineWordBadges := locateListeningQuestions(part.Transcript, lScore.Details, startQ, endQ, a.ReviewFocusQ)
-	pos := a.Audio.Position()
 
 	seekToAnchor := func(anchor listeningQAnchor) {
 		if anchor.LineIdx < 0 || anchor.LineIdx >= len(timings) {
@@ -1250,31 +1273,28 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 		} else {
 			seekSec = 0
 		}
-		a.Audio.SeekAndPlay(time.Duration(seekSec * float64(time.Second)))
+		a.playFrom(seekSec)
 	}
 
-	if a.ReviewSplitPct < 25 || a.ReviewSplitPct > 80 {
-		a.ReviewSplitPct = 60
+	locateAnswer := func(q int) {
+		a.ReviewFocusQ = q
+		a.ReviewScrollCardQ = q
+		if anchor, ok := qToAnchor[q]; ok {
+			seekToAnchor(anchor)
+		}
+		a.page.Notify()
 	}
+
 	if a.LightboxImageURL == "" {
-		if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
-			a.Audio.Toggle()
-		}
-		if c.Shortcut(0, ui.KeyLeft) {
-			a.Audio.Seek(pos - 5*time.Second)
-		}
-		if c.Shortcut(0, ui.KeyRight) {
-			a.Audio.Seek(pos + 5*time.Second)
-		}
+		a.audioShortcuts()
 	}
 
-	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(16, 0, 16, 24).Children(func() {
-		ui.SplitPercent(c.Key("rev-l-split"), &a.ReviewSplitPct, func() {
+	ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(16, 0, 16, 24)).Children(func() {
+		ui.SplitPercent(a.ReviewSplitPct, func() {
 			// Left: Native Audio Studio + Click-Any-Word Karaoke Transcript
-			ui.Column(c).Fill().Background(t.Surface).Border(1, t.Border).Radius(12).
-				Padding(16).Gap(12).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Padding(16), style.Gap(12)).Children(func() {
 				// Part Selector Pill Bar
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 					partTabs := make([]segmentedTab, 0, len(a.ActiveTest.Listening.Parts))
 					for _, p := range a.ActiveTest.Listening.Parts {
 						partTabs = append(partTabs, segmentedTab{
@@ -1282,304 +1302,177 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 							Label: fmt.Sprintf("Part %d", p.PartNumber),
 						})
 					}
-					if picked := viewSegmentedTabs(c, "rev-p", strconv.Itoa(a.ReviewPart), partTabs, 12.5); picked != "" {
+					viewSegmentedTabs("rev-p", strconv.Itoa(a.ReviewPart), partTabs, 12.5, func(picked string) {
 						if num, err := strconv.Atoi(picked); err == nil {
 							a.ReviewPart = num
+							a.ReviewFocusQ = 0
+							a.resetReviewScroll()
 							a.loadPartAudio(num)
 						}
-					}
+						a.page.Notify()
+					})
 
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(10)).Children(func() {
 						if hasInstructions {
-							ui.Checkbox(c.Key("rev-instructions"), &a.ShowInstructions, "Instructions").FontSize(12).TextColor(t.Text).Shrink(0)
+							ui.Checkbox(a.ShowInstructions, "Instructions").Key("rev-instructions").Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.NoShrink(true))
 						}
 						if hasExamples {
-							ui.Checkbox(c.Key("rev-examples"), &a.ShowExamples, "Example").FontSize(12).TextColor(t.Text).Shrink(0)
+							ui.Checkbox(a.ShowExamples, "Example").Key("rev-examples").Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.NoShrink(true))
 						}
-						a.viewKeywordsToggle(c, "rev-l-kw")
+						if len(timings) > 0 {
+							ui.Checkbox(a.FollowTranscript, "Follow").Key("rev-follow").Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.NoShrink(true)).Tooltip("Keep the spoken word in view. Scroll to read ahead.")
+						}
+						a.viewKeywordsToggle("rev-l-kw")
 						if len(timings) == len(part.Transcript) && len(timings) > 0 {
-							ui.Box(c).Padding(4, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Tooltip("Click any word to play from there").Children(func() {
-								ui.Text(c, "Word-Synced").FontSize(11).Bold().TextColor(wp.GreenFg)
+							ui.Box().Style(style.Padding(4, 10), style.Radius(999), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr)).Tooltip("Click any word to play from there").Children(func() {
+								ui.Text("Word-Synced").Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
 							})
 						}
 					})
 				})
 
 				// Sleek Audio Studio Transport Bar
-				ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).AlignItems(ui.Center).Gap(8).Children(func() {
-					a.viewPlayPauseButton(c, "rev-play", t.Accent, t.AccentHover)
-					if ui.Button(c.Key("rev-b5"), "-5s").Tooltip("Back 5s (←)").Clicked() {
-						a.Audio.Seek(pos - 5*time.Second)
-					}
-					a.viewAudioScrubSlider(c, "rev-seek", 0, t.Text, t.TextMuted, true)
-					if ui.Button(c.Key("rev-f5"), "+5s").Tooltip("Forward 5s (→)").Clicked() {
-						a.Audio.Seek(pos + 5*time.Second)
-					}
-					a.viewSpeedButton(c, "rev-spd")
+				ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(10), style.Background(wp.SubtleBg), style.BorderWidth(1), style.BorderColor(wp.SubtleBdr), style.Align(style.Center), style.Gap(8)).Children(func() {
+					a.viewPlayPauseButton("rev-play", style.Palette.Accent, style.Palette.AccentHover)
+					ui.Button("-5s").Key("rev-b5").KeepFocus().Tooltip("Back 5s (←)").OnClick(func() {
+						a.seekBy(-5 * time.Second)
+					})
+					a.viewAudioScrubSlider("rev-seek", 0, style.Palette.Text, style.Palette.TextMuted, true)
+					ui.Button("+5s").Key("rev-f5").KeepFocus().Tooltip("Forward 5s (→)").OnClick(func() {
+						a.seekBy(5 * time.Second)
+					})
+					a.viewSpeedButton("rev-spd")
 				})
 
 				// Transcript List: Colored Speaker Pills + Click-Any-Word Audio Seeking + 60fps Karaoke
-				ui.Scroll(c.Key("rev-tr-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(8).Padding(2, 14, 16, 4).Children(func() {
-						activeLineIdx, activeWordIdx := -1, -1
-						if a.Audio.Playing() && a.PlayingPart == part.PartNumber {
-							activeLineIdx, activeWordIdx = transcriptHighlight(timings, a.Audio.Position().Seconds(), a.Audio.Speed())
-						}
-
+				viewport := ui.ScrollView().Key("rev-tr-"+strconv.Itoa(part.PartNumber)).TrackScroll(a.reviewTextScroll).Style(style.Width(style.Fill), style.Grow(1))
+				transcript := transcriptView{
+					app: a, part: part.PartNumber, viewport: viewport, palette: wp,
+					owners: lineWordQ, badges: lineWordBadges, keywords: partKeywords, locateAnswer: locateAnswer,
+				}
+				viewport.OnScroll(func(ev ui.ScrollEvent) bool {
+					if ev.DY != 0 && a.playback.Peek().playing {
+						a.FollowTranscript.Set(false)
+					}
+					return false
+				}).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Padding(2, 14, 16, 4)).Children(func() {
+						current := ui.NewMemo(func() spokenWord {
+							clock := a.playback.Get()
+							if !clock.playing || clock.part != part.PartNumber {
+								return spokenWord{-1, -1}
+							}
+							li, wi := transcriptHighlight(timings, a.playTime.Get(), clock.speed)
+							return spokenWord{li, wi}
+						})
 						for li, line := range part.Transcript {
-							if (line.Kind == pack.TranscriptInstruction && !a.ShowInstructions) ||
-								(line.Kind == pack.TranscriptExample && !a.ShowExamples) {
-								continue
-							}
-							hasTS := li < len(timings)
-							var lineStart float64
-							if hasTS {
-								lineStart = timings[li].Start
-							}
-							isPlayingLine := li == activeLineIdx
-							isFocusedLine := false
-							if a.ReviewFocusQ > 0 {
-								if anc, ok := qToAnchor[a.ReviewFocusQ]; ok && anc.LineIdx == li {
-									isFocusedLine = true
+							render := func() {
+								hasTS := li < len(timings)
+								var lineStart float64
+								if hasTS {
+									lineStart = timings[li].Start
 								}
-							}
-
-							rowBg := t.Surface
-							rowBdr := wp.Divider
-							rowBdrW := float32(1)
-							if isPlayingLine {
-								// Soft violet = live audio playhead (distinct from blue locate)
-								if wp.IsDark {
-									rowBg = ui.Hex("#231842")
-									rowBdr = ui.Hex("#7c3aed")
-								} else {
-									rowBg = ui.Hex("#f5f3ff")
-									rowBdr = ui.Hex("#c4b5fd")
-								}
-								rowBdrW = 1.5
-							} else if isFocusedLine {
-								// Unified blue = located question evidence (matches Reading & right Answer Card)
-								rowBg = wp.FocusCardBg
-								rowBdr = wp.FocusCardBdr
-								rowBdrW = 1.5
-							}
-
-							spk := strings.TrimSpace(line.Speaker)
-							st, ok := spkColors[spk]
-							if line.IsPrompt() {
-								st = speakerStyle{bg: wp.ChipBg, fg: wp.ChipFg}
-								if line.Kind == pack.TranscriptInstruction {
-									spk = "Instructions"
-								} else if spk == "" || spk == "Narrator" {
-									spk = "Example"
-								} else {
-									spk = "Example · " + spk
-								}
-							} else if !ok {
-								if wp.IsDark {
-									st = speakerPaletteDark[0]
-								} else {
-									st = speakerPalette[0]
-								}
-							}
-
-							lineCard := ui.Column(c.Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li))).FillWidth().
-								Padding(10, 12).Radius(10).Background(rowBg).Border(rowBdrW, rowBdr).Gap(6)
-							if a.ReviewScrollTranscriptQ > 0 {
-								if anc, ok := qToAnchor[a.ReviewScrollTranscriptQ]; ok && anc.LineIdx == li {
-									lineCard.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
-									a.ReviewScrollTranscriptQ = 0
-								}
-							}
-							lineCard.Children(func() {
-								// Compact single-line header row: Speaker pill (auto-width, never wraps) + Timestamp + Q# jump chips
-								ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-									if spk != "" {
-										ui.Box(c).Padding(2, 9).Radius(999).Background(st.bg).Shrink(0).Children(func() {
-											ui.Text(c, spk).FontSize(11.5).Bold().TextColor(st.fg).SingleLine()
-										})
+								active := ui.NewMemo(func() int {
+									cur := current.Get()
+									if cur.line == li {
+										return cur.word
 									}
-									if hasTS {
-										tsEl := ui.Box(c.Key(fmt.Sprintf("trts-%d-%d", part.PartNumber, li))).Padding(2, 6).Radius(5).Cursor(ui.CursorPointer).Shrink(0)
-										if tsEl.Hovered() {
-											tsEl.Background(wp.ChipBg)
-										}
-										tsEl.Children(func() {
-											ui.Text(c, formatDuration(time.Duration(lineStart*float64(time.Second)))).FontSize(11).TextColor(t.TextMuted).SingleLine()
-										})
-										if tsEl.Clicked() {
-											a.Audio.SeekAndPlay(time.Duration(lineStart * float64(time.Second)))
-										}
-									}
-									for _, qn := range lineQNums[li] {
-										qNum := qn
-										isFocus := a.ReviewFocusQ == qNum
-										bg := wp.EvBadgeBg
-										fg := wp.EvBadgeFg
-										bdr := wp.AmberBdr
-										if isFocus {
-											bg = t.Accent
-											fg = t.AccentText
-											bdr = t.Accent
-										}
-										chip := ui.ButtonBase(c.Key(fmt.Sprintf("trl-qchip-%d-%d-%d", part.PartNumber, li, qNum))).
-											Padding(2, 8).Radius(999).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer).Shrink(0)
-										chip.Children(func() {
-											ui.Textf(c, "Q%d", qNum).FontSize(11).Bold().TextColor(fg).SingleLine()
-										})
-										if chip.Clicked() {
-											a.ReviewFocusQ = qNum
-											a.ReviewScrollCardQ = qNum
-											if anc, ok := qToAnchor[qNum]; ok {
-												seekToAnchor(anc)
-											}
-											c.AnimationFrame()
-										}
-									}
+									return -1
 								})
-
-								// Full-width selectable transcript line (supports drag-select & copy + click-word audio seek)
-								words := strings.Fields(line.Text)
-								hasWordTS := hasTS && len(timings[li].Words) == len(words)
-								highlightWord := isPlayingLine && hasWordTS && activeWordIdx >= 0
-
-								type wordRange struct {
-									idx   int
-									wordQ int
-									start int
-									end   int
-								}
-								spans := make([]ui.Span, 0, len(words)*2)
-								wRanges := make([]wordRange, 0, len(words))
-								utf16Pos := 0
-								appendSpan := func(sp ui.Span) (int, int) {
-									s := utf16Pos
-									for _, r := range sp.Text {
-										if r > 0xFFFF {
-											utf16Pos += 2
-										} else {
-											utf16Pos++
-										}
+								focus, located := qToAnchor[a.ReviewFocusQ]
+								isFocusedLine := located && focus.LineIdx == li
+								isPlayingLine := ui.NewMemo(func() bool { return current.Get().line == li })
+								spk := strings.TrimSpace(line.Speaker)
+								st, ok := spkColors[spk]
+								if line.IsPrompt() {
+									st = speakerStyle{bg: wp.ChipBg, fg: wp.ChipFg}
+									if line.Kind == pack.TranscriptInstruction {
+										spk = "Instructions"
+									} else if spk == "" || spk == "Narrator" {
+										spk = "Example"
+									} else {
+										spk = "Example · " + spk
 									}
-									spans = append(spans, sp)
-									return s, utf16Pos
+								} else if !ok {
+									if wp.IsDark {
+										st = speakerPaletteDark[0]
+									} else {
+										st = speakerPalette[0]
+									}
 								}
 
-								for wi, w := range words {
-									if wi > 0 {
-										appendSpan(ui.Span{Text: " ", Size: 13.5, Color: t.Text})
+								lineCard := ui.Column().Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li)).Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(10), style.Dynamic(func() style.Attr { return transcriptCardStyle(wp, isPlayingLine.Get(), isFocusedLine) }), style.Gap(6))
+								if a.ReviewScrollTranscriptQ > 0 {
+									if anc, ok := qToAnchor[a.ReviewScrollTranscriptQ]; ok && anc.LineIdx == li {
+										lineCard.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
+										a.ReviewScrollTranscriptQ = 0
 									}
-									// Inline Q# badge right before the matched evidence span
-									if qBadges := lineWordBadges[li][wi]; len(qBadges) > 0 {
-										for _, qn := range qBadges {
-											qNum := qn
-											bBg := wp.EvBadgeBg
-											bFg := wp.EvBadgeFg
-											if a.ReviewFocusQ == qNum {
-												bBg = t.Accent
-												bFg = t.AccentText
-											}
-											appendSpan(ui.Span{
-												Text:       fmt.Sprintf("Q%d", qNum),
-												Size:       10.5,
-												Weight:     700,
-												Color:      bFg,
-												Background: bBg,
-												Radius:     4,
-												PaddingX:   4,
-												PaddingY:   1,
+								}
+								lineCard.Children(func() {
+									// Compact single-line header row: Speaker pill (auto-width, never wraps) + Timestamp + Q# jump chips
+									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+										if spk != "" {
+											ui.Box().Style(style.Padding(2, 9), style.Radius(999), style.Background(st.bg), style.NoShrink(true)).Children(func() {
+												ui.Text(spk).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(st.fg), style.SingleLine(true))
 											})
-											appendSpan(ui.Span{Text: " ", Size: 13.5, Color: t.Text})
 										}
-									}
-
-									isCur := highlightWord && wi == activeWordIdx
-									wordQ := 0
-									if li < len(lineWordQ) && wi < len(lineWordQ[li]) {
-										wordQ = lineWordQ[li][wi]
-									}
-									isKW := a.HighlightKeywords && !line.IsPrompt() && partKeywords[normalizeKeywordToken(w)]
-									wBg := ui.RGBA(0, 0, 0, 0)
-									wFg := t.Text
-									if isCur {
-										// Violet = currently spoken word (distinct from blue locate & yellow evidence)
-										if wp.IsDark {
-											wBg = ui.Hex("#8b5cf6")
-										} else {
-											wBg = ui.Hex("#7c3aed")
+										if hasTS {
+											tsEl := ui.Box().Key(fmt.Sprintf("trts-%d-%d", part.PartNumber, li)).Style(style.Padding(2, 6), style.Radius(5), style.Cursor(style.CursorPointer), style.NoShrink(true))
+											tsEl.Style(style.Hover(style.Background(wp.ChipBg)))
+											tsEl.Children(func() {
+												ui.Text(formatDuration(time.Duration(lineStart*float64(time.Second)))).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+											})
+											tsEl.OnClick(func() {
+												a.playFrom(lineStart)
+											})
 										}
-										wFg = ui.Hex("#ffffff")
-									} else if wordQ > 0 && wordQ == a.ReviewFocusQ {
-										// Unified blue = focused/located question evidence
-										wBg = wp.EvFocusBg
-										wFg = wp.EvFocusFg
-									} else if a.HighlightKeywords && (wordQ > 0 || isKW) {
-										wBg = wp.EvBg
-										wFg = wp.EvFg
-									} else if highlightWord && wi > activeWordIdx {
-										wFg = t.TextMuted
-									}
-									ws, we := appendSpan(ui.Span{
-										Text:       w,
-										Size:       13.5,
-										Color:      wFg,
-										Background: wBg,
-										Radius:     4,
-										PaddingX:   2,
-										PaddingY:   0.5,
+										for _, qn := range lineQNums[li] {
+											qNum := qn
+											isFocus := a.ReviewFocusQ == qNum
+											bg := wp.EvBadgeBg
+											fg := wp.EvBadgeFg
+											bdr := wp.AmberBdr
+											if isFocus {
+												bg = style.Palette.Accent
+												fg = style.Palette.AccentText
+												bdr = style.Palette.Accent
+											}
+											chip := ui.ButtonBase().Key(fmt.Sprintf("trl-qchip-%d-%d-%d", part.PartNumber, li, qNum)).
+												Style(style.Padding(2, 8), style.Radius(999), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Cursor(style.CursorPointer), style.NoShrink(true))
+											chip.Children(func() {
+												ui.Textf("Q%d", qNum).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+											})
+											chip.OnClick(func() { locateAnswer(qNum) })
+										}
 									})
-									wRanges = append(wRanges, wordRange{idx: wi, wordQ: wordQ, start: ws, end: we})
-								}
 
-								rt := ui.RichText(c.Key(fmt.Sprintf("trw-%d-%d", part.PartNumber, li)), spans...).
-									FontSize(13.5).LineHeight(1.75).FillWidth().Selectable()
-								selStart, selEnd := rt.TextSelection()
-								if rt.Clicked() && selStart == selEnd {
-									b := rt.Bounds()
-									if px, py, ok := rt.PointerPosition(); ok && b.W > 0 {
-										layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: 13.5, LineHeight: 1.75}, b.W)
-										scaleY := float32(1)
-										if _, lh := layout.Size(); lh > 0 && b.H > 0 {
-											scaleY = b.H / lh
-										}
-										for _, wr := range wRanges {
-											matched := false
-											for _, r := range layout.SelectionRects(ui.TextInputRange{Start: wr.start, End: wr.end}) {
-												scaled := ui.Rect{X: r.X, Y: r.Y * scaleY, W: r.W, H: r.H * scaleY}
-												if scaled.Contains(px, py) {
-													matched = true
-													break
-												}
-											}
-											if matched {
-												if wr.wordQ > 0 {
-													a.ReviewFocusQ = wr.wordQ
-													a.ReviewScrollCardQ = wr.wordQ
-												}
-												if hasWordTS {
-													seekSec := timings[li].Words[wr.idx][0]
-													a.Audio.SeekAndPlay(time.Duration(seekSec * float64(time.Second)))
-												} else if hasTS {
-													a.Audio.SeekAndPlay(time.Duration(lineStart * float64(time.Second)))
-												}
-												break
-											}
-										}
+									var row *pack.AlignedLineTiming
+									if hasTS {
+										row = &timings[li]
 									}
-								}
-							})
+									transcript.words(li, line, row, active)
+								})
+							}
+							switch line.Kind {
+							case pack.TranscriptInstruction:
+								ui.Show(a.ShowInstructions, render)
+							case pack.TranscriptExample:
+								ui.Show(a.ShowExamples, render)
+							default:
+								render()
+							}
 						}
 					})
 				})
 			})
 		}, func() {
 			// Right: Answer Breakdown for this Part
-			ui.Column(c).Fill().Gap(8).Children(func() {
-				ui.Box(c).FillWidth().Padding(0, 24, 0, 0).Children(func() {
-					a.viewWrongOnlyBar(c, "rev-l-wo")
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(8)).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Padding(0, 24, 0, 0)).Children(func() {
+					a.viewWrongOnlyBar("rev-l-wo")
 				})
-				ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(10).Padding(0, 24, 20, 2).Children(func() {
+				ui.ScrollView().Key("rev-ans-"+strconv.Itoa(part.PartNumber)).TrackScroll(a.reviewCardsScroll).Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(10), style.Padding(0, 24, 20, 2)).Children(func() {
 						startQ := (part.PartNumber-1)*10 + 1
 						endQ := part.PartNumber * 10
 						shown := 0
@@ -1600,24 +1493,23 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 									a.HighlightKeywords = true
 									a.ReviewScrollTranscriptQ = qNum
 									seekToAnchor(anchor)
-									c.AnimationFrame()
+									a.page.Notify()
 								}
 							}
-							a.viewAnswerCard(c, d, "定位音频 ↗", onLocate)
+							a.viewAnswerCard(d, "定位音频 ↗", onLocate)
 						}
 						if shown == 0 && a.ReviewWrongOnly {
-							ui.Text(c, "No wrong answers in this part — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
+							ui.Text("No wrong answers in this part — great job!").Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.Padding(12, 4))
 						}
 					})
 				})
 			})
-		}).Fill().SplitGap(16).SplitReset(60).SplitLimits(ui.SplitLimits{FirstMin: 360, SecondMin: 320})
+		}).Gap(16).Reset(60).Limits(ui.SplitLimits{FirstMin: 360, SecondMin: 320}).Key("rev-l-split").Style(style.Width(style.Fill), style.Height(style.Fill))
 	})
 }
 
-func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewResultsReading(rScore scoring.SectionScore) {
+	wp := workspacePalette()
 	var passage *pack.ReadingPassage
 	for i := range a.ActiveTest.Reading.Passages {
 		if a.ActiveTest.Reading.Passages[i].PartNumber == a.ReviewReadingPart {
@@ -1751,15 +1643,11 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		}
 	}
 
-	if a.ReviewSplitPct < 25 || a.ReviewSplitPct > 80 {
-		a.ReviewSplitPct = 60
-	}
-
-	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(16, 0, 16, 24).Children(func() {
-		ui.SplitPercent(c.Key("rev-r-split"), &a.ReviewSplitPct, func() {
+	ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(16, 0, 16, 24)).Children(func() {
+		ui.SplitPercent(a.ReviewSplitPct, func() {
 			// Left: Reading Passage with Evidence Quote Badges & Bidirectional Locate
-			ui.Column(c).Fill().Background(t.Surface).Border(1, t.Border).Radius(12).Padding(16).Gap(12).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Padding(16), style.Gap(12)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 					passTabs := make([]segmentedTab, 0, len(a.ActiveTest.Reading.Passages))
 					for _, p := range a.ActiveTest.Reading.Passages {
 						passTabs = append(passTabs, segmentedTab{
@@ -1767,35 +1655,37 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 							Label: fmt.Sprintf("Passage %d", p.PartNumber),
 						})
 					}
-					if picked := viewSegmentedTabs(c, "rev-rp", strconv.Itoa(passage.PartNumber), passTabs, 12.5); picked != "" {
+					viewSegmentedTabs("rev-rp", strconv.Itoa(passage.PartNumber), passTabs, 12.5, func(picked string) {
 						if num, err := strconv.Atoi(picked); err == nil {
 							a.ReviewReadingPart = num
+							a.resetReviewScroll()
 							a.ReviewFocusQ = 0
 						}
-					}
-					a.viewKeywordsToggle(c, "rev-r-kw")
+						a.page.Notify()
+					})
+					a.viewKeywordsToggle("rev-r-kw")
 				})
 
-				ui.Scroll(c.Key("rev-r-pass-" + strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(16).Padding(2, 14, 16, 4).Children(func() {
-						ui.Text(c, passage.Title).FontSize(20).Bold().LineHeight(1.35).TextColor(t.Text).FillWidth().Selectable()
+				ui.ScrollView().Key("rev-r-pass-"+strconv.Itoa(passage.PartNumber)).TrackScroll(a.reviewTextScroll).Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(16), style.Padding(2, 14, 16, 4)).Children(func() {
+						ui.Text(passage.Title).Style(style.FontSize(20), style.FontWeight(style.Bold), style.LineHeight(1.35), style.TextColor(style.Palette.Text), style.Width(style.Fill)).Selectable()
 						if passage.Subtitle != "" {
-							ui.Text(c, passage.Subtitle).FontSize(14.5).LineHeight(1.6).TextColor(t.TextMuted).FillWidth().Selectable()
+							ui.Text(passage.Subtitle).Style(style.FontSize(14.5), style.LineHeight(1.6), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill)).Selectable()
 						}
 						for idx, para := range passage.Paragraphs {
-							pBox := ui.Column(c.Key(fmt.Sprintf("rev-rpara-%d-%d", passage.PartNumber, idx))).FillWidth().Gap(5)
+							pBox := ui.Column().Key(fmt.Sprintf("rev-rpara-%d-%d", passage.PartNumber, idx)).Style(style.Width(style.Fill), style.Gap(5))
 							if a.ReviewScrollPassageQ > 0 {
 								if targetIdx, ok := qToParaIdx[a.ReviewScrollPassageQ]; ok && targetIdx == idx {
-									pBox.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+									pBox.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
 									a.ReviewScrollPassageQ = 0
 								}
 							}
 							pBox.Children(func() {
 								// Quick-jump Q# badges for this paragraph
 								if len(paraQNums[idx]) > 0 {
-									ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 										if para.Label != "" {
-											ui.Box(c).Width(22).Shrink(0)
+											ui.Box().Style(style.Width(22), style.NoShrink(true))
 										}
 										for _, qn := range paraQNums[idx] {
 											qNum := qn
@@ -1804,61 +1694,48 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 											fg := wp.EvBadgeFg
 											bdr := wp.AmberBdr
 											if isFocus {
-												bg = t.Accent
-												fg = t.AccentText
-												bdr = t.Accent
+												bg = style.Palette.Accent
+												fg = style.Palette.AccentText
+												bdr = style.Palette.Accent
 											}
-											chip := ui.ButtonBase(c.Key(fmt.Sprintf("rev-qchip-%d-%d-%d", passage.PartNumber, idx, qNum))).
-												Padding(2, 8).Radius(999).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer)
+											chip := ui.ButtonBase().Key(fmt.Sprintf("rev-qchip-%d-%d-%d", passage.PartNumber, idx, qNum)).
+												Style(style.Padding(2, 8), style.Radius(999), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Cursor(style.CursorPointer))
 											chip.Children(func() {
-												ui.Textf(c, "Q%d", qNum).FontSize(11).Bold().TextColor(fg)
+												ui.Textf("Q%d", qNum).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(fg))
 											})
-											if chip.Clicked() {
+											chip.OnClick(func() {
 												a.ReviewFocusQ = qNum
 												a.ReviewScrollCardQ = qNum
-												c.AnimationFrame()
-											}
+												a.page.Notify()
+											})
 										}
 									})
 								}
 
-								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
 									if para.Label != "" {
-										ui.Text(c, para.Label).FontSize(15.5).Bold().LineHeight(1.85).TextColor(t.Text).Width(22).Shrink(0)
+										ui.Text(para.Label).Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.LineHeight(1.85), style.TextColor(style.Palette.Text), style.Width(22), style.NoShrink(true))
 									}
-									spans, hits := buildReviewHighlightedSpansWithPalette(para.Text, 15.5, t.Text, kw, paraMatches[idx], a.ReviewFocusQ, wp)
-									rt := ui.RichText(c.Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)), spans...).FontSize(15.5).Grow(1).MinWidth(0).LineHeight(1.85).Selectable()
-									if len(hits) > 0 {
-										selStart, selEnd := rt.TextSelection()
-										if rt.Clicked() && selStart == selEnd {
-											b := rt.Bounds()
-											if px, py, ok := rt.PointerPosition(); ok && b.W > 0 {
-												layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: 15.5, LineHeight: 1.85}, b.W)
-												scaleY := float32(1)
-												if _, lh := layout.Size(); lh > 0 && b.H > 0 {
-													scaleY = b.H / lh
-												}
-												hitQ := 0
-												for _, h := range hits {
-													for _, r := range layout.SelectionRects(ui.TextInputRange{Start: h.UTF16Start, End: h.UTF16End}) {
-														scaled := ui.Rect{X: r.X, Y: r.Y * scaleY, W: r.W, H: r.H * scaleY}
-														if scaled.Contains(px, py) {
-															hitQ = h.QNum
-															break
-														}
-													}
-													if hitQ > 0 {
-														break
-													}
-												}
-												if hitQ > 0 {
-													a.ReviewFocusQ = hitQ
-													a.ReviewScrollCardQ = hitQ
-													c.AnimationFrame()
-												}
+									spans, hits := buildReviewHighlightedSpansWithPalette(para.Text, 15.5, style.Palette.Text, kw, paraMatches[idx], a.ReviewFocusQ, wp)
+									// Native inline links keep selection and wrapping in the same layout.
+									byStart := make(map[int]int, len(hits))
+									for _, hit := range hits {
+										byStart[hit.UTF16Start] = hit.QNum
+									}
+									ui.RichText(func() {
+										offset := 0
+										for _, sp := range spans {
+											run := ui.Text(sp.Text).Style(sp.Style)
+											if question := byStart[offset]; question > 0 {
+												run.OnClick(func() {
+													a.ReviewFocusQ = question
+													a.ReviewScrollCardQ = question
+													a.page.Notify()
+												})
 											}
+											offset += utf16Len(sp.Text)
 										}
-									}
+									}).Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)).Style(style.FontSize(15.5), style.Grow(1), style.MinWidth(0), style.LineHeight(1.85)).Selectable()
 								})
 							})
 						}
@@ -1867,12 +1744,12 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 			})
 		}, func() {
 			// Right: Answer Breakdown for this Passage
-			ui.Column(c).Fill().Gap(8).Children(func() {
-				ui.Box(c).FillWidth().Padding(0, 24, 0, 0).Children(func() {
-					a.viewWrongOnlyBar(c, "rev-r-wo")
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(8)).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Padding(0, 24, 0, 0)).Children(func() {
+					a.viewWrongOnlyBar("rev-r-wo")
 				})
-				ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(10).Padding(0, 24, 20, 2).Children(func() {
+				ui.ScrollView().Key("rev-reading-"+strconv.Itoa(passage.PartNumber)).TrackScroll(a.reviewCardsScroll).Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(10), style.Padding(0, 24, 20, 2)).Children(func() {
 						shown := 0
 						for _, d := range rScore.Details {
 							if d.Number < minQ || d.Number > maxQ {
@@ -1889,28 +1766,27 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 									a.ReviewFocusQ = qNum
 									a.HighlightKeywords = true
 									a.ReviewScrollPassageQ = qNum
-									c.AnimationFrame()
+									a.page.Notify()
 								}
 							}
-							a.viewAnswerCard(c, d, "定位原文 ↗", onLocate)
+							a.viewAnswerCard(d, "定位原文 ↗", onLocate)
 						}
 						if shown == 0 && a.ReviewWrongOnly {
-							ui.Text(c, "No wrong answers in this passage — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
+							ui.Text("No wrong answers in this passage — great job!").Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.Padding(12, 4))
 						}
 					})
 				})
 			})
-		}).Fill().SplitGap(16).SplitReset(60).SplitLimits(ui.SplitLimits{FirstMin: 360, SecondMin: 320})
+		}).Gap(16).Reset(60).Limits(ui.SplitLimits{FirstMin: 360, SecondMin: 320}).Key("rev-r-split").Style(style.Width(style.Fill), style.Height(style.Fill))
 	})
 }
 
-func (a *App) viewResultsWriting(c *ui.Context) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewResultsWriting() {
+	wp := workspacePalette()
 	att := a.activeAttempt()
-	ui.Scroll(c.Key("rev-writing")).FillWidth().Grow(1).Padding(18, 28).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(1080).Gap(20).Children(func() {
+	ui.ScrollView().Key("rev-writing").Style(style.Width(style.Fill), style.Grow(1), style.Padding(18, 28)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(1080), style.Gap(20)).Children(func() {
 				for _, item := range []struct {
 					title  string
 					user   string
@@ -1919,21 +1795,20 @@ func (a *App) viewResultsWriting(c *ui.Context) {
 					{"Task 1 — " + a.ActiveTest.Writing.Task1.Title, att.WritingTask1, a.ActiveTest.Writing.Task1.SampleAnswer},
 					{"Task 2 — " + a.ActiveTest.Writing.Task2.Title, att.WritingTask2, a.ActiveTest.Writing.Task2.SampleAnswer},
 				} {
-					ui.Column(c).FillWidth().Background(t.Surface).Border(1, t.Border).Radius(12).
-						Padding(18, 20).Gap(12).Children(func() {
-						ui.Textf(c, "%s  ·  Your words: %d", item.title, scoring.CountWords(item.user)).FontSize(15.5).Bold().TextColor(t.Text).FillWidth()
-						ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).Gap(6).Children(func() {
-								ui.Text(c, "Your Response").FontSize(12).Bold().TextColor(t.TextMuted)
+					ui.Column().Style(style.Width(style.Fill), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Padding(18, 20), style.Gap(12)).Children(func() {
+						ui.Textf("%s  ·  Your words: %d", item.title, scoring.CountWords(item.user)).Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.Width(style.Fill))
+						ui.Row().Style(style.Width(style.Fill), style.Gap(18), style.Align(style.Start)).Children(func() {
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 14), style.Radius(8), style.Background(wp.SubtleBg), style.BorderWidth(1), style.BorderColor(wp.SubtleBdr), style.Gap(6)).Children(func() {
+								ui.Text("Your Response").Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 								txt := item.user
 								if strings.TrimSpace(txt) == "" {
 									txt = "(No response written)"
 								}
-								ui.Text(c, txt).FontSize(13.5).LineHeight(1.6).TextColor(t.Text).FillWidth().Selectable()
+								ui.Text(txt).Style(style.FontSize(13.5), style.LineHeight(1.6), style.TextColor(style.Palette.Text), style.Width(style.Fill)).Selectable()
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(wp.GreenBg).Border(1, wp.GreenBdr).Gap(6).Children(func() {
-								ui.Text(c, "Band 8.5 Model Sample").FontSize(12).Bold().TextColor(wp.GreenFg)
-								ui.Text(c, item.sample).FontSize(13.5).LineHeight(1.6).TextColor(t.Text).FillWidth().Selectable()
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 14), style.Radius(8), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr), style.Gap(6)).Children(func() {
+								ui.Text("Band 8.5 Model Sample").Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
+								ui.Text(item.sample).Style(style.FontSize(13.5), style.LineHeight(1.6), style.TextColor(style.Palette.Text), style.Width(style.Fill)).Selectable()
 							})
 						})
 					})
@@ -1960,25 +1835,25 @@ func formatOptionLabel(val string, opts []pack.QuestionOption) string {
 	return v
 }
 
-func (a *App) viewWrongOnlyBar(c *ui.Context, key string) {
+func (a *App) viewWrongOnlyBar(key string) {
 	mode := "all"
 	if a.ReviewWrongOnly {
 		mode = "wrong"
 	}
-	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(0, 14, 0, 2).Children(func() {
-		ui.Text(c, "Answers & Explanations").FontSize(12.5).Bold().TextColor(c.Theme().TextMuted)
-		if picked := viewSegmentedTabs(c, key, mode, []segmentedTab{
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Padding(0, 14, 0, 2)).Children(func() {
+		ui.Text("Answers & Explanations").Style(style.FontSize(12.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+		viewSegmentedTabs(key, mode, []segmentedTab{
 			{ID: "all", Label: "All"},
 			{ID: "wrong", Label: "Wrong Only"},
-		}, 11.5); picked != "" {
+		}, 11.5, func(picked string) {
 			a.ReviewWrongOnly = picked == "wrong"
-		}
+			a.page.Notify()
+		})
 	})
 }
 
-func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabel string, onLocate func()) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLocate func()) {
+	wp := workspacePalette()
 	canLocate := onLocate != nil
 	pillBg := wp.RedBg
 	pillFg := wp.RedFg
@@ -1994,8 +1869,8 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 	}
 
 	isFocused := canLocate && a.ReviewFocusQ == d.Number
-	cardBg := t.Surface
-	cardBdr := t.Border
+	cardBg := style.Palette.Surface
+	cardBdr := style.Palette.Border
 	cardBdrW := float32(1)
 	if isFocused {
 		cardBg = wp.FocusCardBg
@@ -2003,10 +1878,9 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 		cardBdrW = 1.5
 	}
 
-	card := ui.Column(c.Key(fmt.Sprintf("ac-%d", d.Number))).FillWidth().Padding(12, 14).Radius(10).
-		Background(cardBg).Border(cardBdrW, cardBdr).Gap(8)
+	card := ui.Column().Key(fmt.Sprintf("ac-%d", d.Number)).Style(style.Width(style.Fill), style.Padding(12, 14), style.Radius(10), style.Background(cardBg), style.BorderWidth(cardBdrW), style.BorderColor(cardBdr), style.Gap(8))
 	if a.ReviewScrollCardQ == d.Number {
-		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
 		a.ReviewScrollCardQ = 0
 	}
 	// Merge explanation's `定位` text into the header locate button to avoid showing two separate blue locate pills
@@ -2027,39 +1901,35 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 	}
 
 	card.Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(7).Grow(1).MinWidth(0).Wrap().Children(func() {
-				ui.Box(c).Padding(2, 7).Radius(6).Background(wp.ChipBg).Shrink(0).Children(func() {
-					ui.Textf(c, "Q%d", d.Number).FontSize(11.5).Bold().TextColor(t.Text)
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(7), style.Grow(1), style.MinWidth(0), style.Wrap(true)).Children(func() {
+				ui.Box().Style(style.Padding(2, 7), style.Radius(6), style.Background(wp.ChipBg), style.NoShrink(true)).Children(func() {
+					ui.Textf("Q%d", d.Number).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 				})
 				if canLocate {
 					locBg := wp.BlueBg
 					locFg := wp.BlueFg
 					if isFocused {
-						locBg = t.Accent
-						locFg = t.AccentText
+						locBg = style.Palette.Accent
+						locFg = style.Palette.AccentText
 					}
-					locBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ac-loc-%d", d.Number))).Padding(2, 8).Radius(999).
-						Background(locBg).Cursor(ui.CursorPointer)
+					locBtn := ui.ButtonBase().Key(fmt.Sprintf("ac-loc-%d", d.Number)).Style(style.Padding(2, 8), style.Radius(999), style.Background(locBg), style.Cursor(style.CursorPointer))
 					locBtn.Children(func() {
-						ui.Text(c, headerLocateLabel).FontSize(10.5).Bold().TextColor(locFg)
+						ui.Text(headerLocateLabel).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(locFg))
 					})
-					if locBtn.Clicked() {
+					locBtn.OnClick(func() {
 						onLocate()
-					}
+					})
 				}
 			})
-			ui.Box(c).Padding(2, 8).Radius(999).Background(pillBg).Shrink(0).Children(func() {
-				ui.Text(c, badge).FontSize(11).Bold().TextColor(pillFg)
+			ui.Box().Style(style.Padding(2, 8), style.Radius(999), style.Background(pillBg), style.NoShrink(true)).Children(func() {
+				ui.Text(badge).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(pillFg))
 			})
 		})
 		if d.Prompt != "" {
-			pEl := ui.Text(c, d.Prompt).FontSize(14).Bold().TextColor(t.Text).LineHeight(1.5).Padding(2, 0, 2, 0).FillWidth().Selectable()
+			pEl := ui.Text(d.Prompt).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.LineHeight(1.5), style.Padding(2, 0, 2, 0), style.Width(style.Fill)).Selectable()
 			if canLocate {
-				ps, pe := pEl.TextSelection()
-				if pEl.Clicked() && ps == pe {
-					onLocate()
-				}
+				pEl.OnClick(onLocate)
 			}
 		}
 
@@ -2070,7 +1940,7 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 			uaFg = wp.GreenFg
 		} else if strings.TrimSpace(ua) == "" {
 			ua = "—"
-			uaFg = t.TextMuted
+			uaFg = style.Palette.TextMuted
 		}
 		keyParts := make([]string, 0, len(d.CorrectAnswers))
 		for _, ans := range d.CorrectAnswers {
@@ -2081,24 +1951,24 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabe
 			keyStr = "—"
 		}
 
-		ui.Row(c).FillWidth().Padding(8, 10).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).Gap(10).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, "YOUR ANSWER").FontSize(10).Bold().TextColor(t.TextMuted)
-				ui.Text(c, ua).FontSize(12.5).Bold().TextColor(uaFg).LineHeight(1.35).FillWidth().Selectable()
+		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(8), style.Background(wp.SubtleBg), style.BorderWidth(1), style.BorderColor(wp.SubtleBdr), style.Gap(10), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text("YOUR ANSWER").Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+				ui.Text(ua).Style(style.FontSize(12.5), style.FontWeight(style.Bold), style.TextColor(uaFg), style.LineHeight(1.35), style.Width(style.Fill)).Selectable()
 			})
-			ui.Box(c).Width(1).Background(wp.Divider)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, "CORRECT ANSWER").FontSize(10).Bold().TextColor(t.TextMuted)
-				ui.Text(c, keyStr).FontSize(12.5).Bold().TextColor(wp.GreenFg).LineHeight(1.35).FillWidth().Selectable()
+			ui.Box().Style(style.Width(1), style.Background(wp.Divider))
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text("CORRECT ANSWER").Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+				ui.Text(keyStr).Style(style.FontSize(12.5), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg), style.LineHeight(1.35), style.Width(style.Fill)).Selectable()
 			})
 		})
 
 		if len(expSections) > 0 {
-			viewFormattedExplanationSections(c, d.Number, expSections, hideInlineLocate)
+			viewFormattedExplanationSections(d.Number, expSections, hideInlineLocate)
 		}
 	})
-	if canLocate && card.Clicked() {
-		onLocate()
+	if canLocate {
+		card.OnClick(onLocate)
 	}
 }
 
@@ -2200,57 +2070,53 @@ func parseExplanationSections(raw string) []explanationSection {
 	return sections
 }
 
-func viewFormattedExplanationSections(c *ui.Context, qNum int, sections []explanationSection, skipLocate bool) {
-	t := c.Theme()
-	wp := workspacePalette(c)
+func viewFormattedExplanationSections(qNum int, sections []explanationSection, skipLocate bool) {
+	wp := workspacePalette()
 	if len(sections) == 1 && sections[0].Kind == "plain" {
-		ui.Column(c.Key(fmt.Sprintf("exp-%d", qNum))).FillWidth().Padding(8, 10).Radius(6).
-			Background(wp.AmberBg).Border(1, wp.AmberBdr).Gap(3).Children(func() {
-			ui.Text(c, "解析").FontSize(10.5).Bold().TextColor(wp.AmberFg)
-			ui.Text(c, sections[0].Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth().Selectable()
+		ui.Column().Key(fmt.Sprintf("exp-%d", qNum)).Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(6), style.Background(wp.AmberBg), style.BorderWidth(1), style.BorderColor(wp.AmberBdr), style.Gap(3)).Children(func() {
+			ui.Text("解析").Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.AmberFg))
+			ui.Text(sections[0].Content).Style(style.FontSize(12), style.TextColor(wp.BodyText), style.LineHeight(1.5), style.Width(style.Fill)).Selectable()
 		})
 		return
 	}
 
-	ui.Column(c.Key(fmt.Sprintf("exp-%d", qNum))).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
+	ui.Column().Key(fmt.Sprintf("exp-%d", qNum)).Style(style.Width(style.Fill), style.Gap(6), style.Padding(4, 0, 0, 0)).Children(func() {
 		for idx, sec := range sections {
 			switch sec.Kind {
 			case "locate":
 				if skipLocate {
 					continue
 				}
-				ui.Row(c.Key(fmt.Sprintf("exp-loc-%d-%d", qNum, idx))).FillWidth().Children(func() {
-					ui.Row(c).Padding(3, 8).Radius(6).Background(wp.BlueBg).Border(1, wp.BlueBdr).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, sec.Label).FontSize(11).Bold().TextColor(wp.BlueFg).Shrink(0)
-						ui.Text(c, "·").FontSize(11).TextColor(wp.BlueFg).Shrink(0)
-						ui.Text(c, sec.Content).FontSize(11.5).TextColor(wp.BlueFg).Selectable()
+				ui.Row().Key(fmt.Sprintf("exp-loc-%d-%d", qNum, idx)).Style(style.Width(style.Fill)).Children(func() {
+					ui.Row().Style(style.Padding(3, 8), style.Radius(6), style.Background(wp.BlueBg), style.BorderWidth(1), style.BorderColor(wp.BlueBdr), style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Text(sec.Label).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg), style.NoShrink(true))
+						ui.Text("·").Style(style.FontSize(11), style.TextColor(wp.BlueFg), style.NoShrink(true))
+						ui.Text(sec.Content).Style(style.FontSize(11.5), style.TextColor(wp.BlueFg)).Selectable()
 					})
 				})
 
 			case "quote":
-				ui.Column(c.Key(fmt.Sprintf("exp-q-%d-%d", qNum, idx))).FillWidth().Padding(8, 10, 8, 12).Radius(6).
-					Background(wp.SubtleBg).BorderWidth(0, 0, 0, 3).BorderColor(t.Accent).Gap(3).Children(func() {
-					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.BlueFg)
-					ui.Text(c, sec.Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth().Selectable()
+				ui.Column().Key(fmt.Sprintf("exp-q-%d-%d", qNum, idx)).Style(style.Width(style.Fill), style.Padding(8, 10, 8, 12), style.Radius(6), style.Background(wp.SubtleBg), style.BorderColor(style.Palette.Accent), style.Gap(3), style.BorderWidth(0, 0, 0, 3)).Children(func() {
+					ui.Text(sec.Label).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
+					ui.Text(sec.Content).Style(style.FontSize(12), style.TextColor(wp.BodyText), style.LineHeight(1.5), style.Width(style.Fill)).Selectable()
 				})
 
 			case "trans", "prompt_trans":
-				ui.Row(c.Key(fmt.Sprintf("exp-tr-%d-%d", qNum, idx))).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(wp.ChipBg).Shrink(0).Children(func() {
-						ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.ChipFg)
+				ui.Row().Key(fmt.Sprintf("exp-tr-%d-%d", qNum, idx)).Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Start)).Children(func() {
+					ui.Box().Style(style.Padding(1, 5), style.Radius(4), style.Background(wp.ChipBg), style.NoShrink(true)).Children(func() {
+						ui.Text(sec.Label).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.ChipFg))
 					})
-					ui.Text(c, sec.Content).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0).Selectable()
+					ui.Text(sec.Content).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.LineHeight(1.45), style.Grow(1), style.MinWidth(0)).Selectable()
 				})
 
 			case "analysis":
-				ui.Column(c.Key(fmt.Sprintf("exp-an-%d-%d", qNum, idx))).FillWidth().Padding(8, 10).Radius(6).
-					Background(wp.AmberBg).Border(1, wp.AmberBdr).Gap(3).Children(func() {
-					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.AmberFg)
-					ui.Text(c, sec.Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth().Selectable()
+				ui.Column().Key(fmt.Sprintf("exp-an-%d-%d", qNum, idx)).Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(6), style.Background(wp.AmberBg), style.BorderWidth(1), style.BorderColor(wp.AmberBdr), style.Gap(3)).Children(func() {
+					ui.Text(sec.Label).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.AmberFg))
+					ui.Text(sec.Content).Style(style.FontSize(12), style.TextColor(wp.BodyText), style.LineHeight(1.5), style.Width(style.Fill)).Selectable()
 				})
 
 			default:
-				ui.Text(c, sec.Content).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).FillWidth().Selectable()
+				ui.Text(sec.Content).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.LineHeight(1.5), style.Width(style.Fill)).Selectable()
 			}
 		}
 	})

@@ -1,4 +1,4 @@
-"""Package a staged four-part listening test after checking its MP3 starts."""
+"""Package a staged four-part listening test after checking its MP3s."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import zipfile
 from pathlib import Path
 
 if __package__:
-    from .listening_mp3 import check_archive, repair_start
+    from .listening_mp3 import check_archive, prepare_track
 else:
-    from listening_mp3 import check_archive, repair_start
+    from listening_mp3 import check_archive, prepare_track
 
 
 def package(folder: Path, output: Path) -> None:
@@ -26,7 +26,7 @@ def package(folder: Path, output: Path) -> None:
     for path in files.values():
         if path.suffix.lower() == ".mp3":
             try:
-                repair_start(path)
+                prepare_track(path)
             except ValueError as err:
                 raise ValueError(f"{path}: {err}") from err
 

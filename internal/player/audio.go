@@ -16,17 +16,12 @@ import (
 
 // AudioPlayer wraps mygo/audio.Player with safe track switching, speed, volume, and seek.
 type AudioPlayer struct {
-	mu            sync.Mutex
-	path          string
-	p             *audio.Player
-	volume        float64
-	speed         float64
-	duration      time.Duration
-	seekGen       uint64
-	needsPrerol   bool
-	prerollActive bool
-	prerollTarget time.Duration
-	lastErr       string
+	mu      sync.Mutex
+	path    string
+	p       *audio.Player
+	volume  float64
+	speed   float64
+	lastErr string
 }
 
 func New() *AudioPlayer {
@@ -50,25 +45,12 @@ func (a *AudioPlayer) Load(filePath string) error {
 		a.lastErr = fmt.Sprintf("audio not found: %v", err)
 		return err
 	}
-	p, err := audio.OpenStream(f)
-	if err != nil {
+	if err := a.openLocked(filePath, f); err != nil {
 		_ = f.Close()
-		a.lastErr = fmt.Sprintf("decode audio failed: %v", err)
 		return err
 	}
-	p.SetPreservesPitch(true).SetVolume(a.volume).SetSpeed(a.speed)
-	a.p = p
-	a.path = filePath
-	a.duration = p.Duration()
-	a.lastErr = ""
 	return nil
 }
-
-type nopCloserReadSeeker struct {
-	*bytes.Reader
-}
-
-func (nopCloserReadSeeker) Close() error { return nil }
 
 func (a *AudioPlayer) LoadBytes(key string, data []byte) error {
 	a.mu.Lock()
@@ -78,9 +60,13 @@ func (a *AudioPlayer) LoadBytes(key string, data []byte) error {
 		return nil
 	}
 	a.closeLocked()
+	return a.openLocked(key, bytes.NewReader(data))
+}
 
-	var rc io.ReadSeekCloser = nopCloserReadSeeker{bytes.NewReader(data)}
-	p, err := audio.OpenStream(rc)
+// On success MyGo owns the stream. Its position, duration and seek targets
+// all use the same playable timeline as the transcript.
+func (a *AudioPlayer) openLocked(key string, r io.ReadSeeker) error {
+	p, err := audio.OpenStream(r)
 	if err != nil {
 		a.lastErr = fmt.Sprintf("decode audio failed: %v", err)
 		return err
@@ -88,7 +74,6 @@ func (a *AudioPlayer) LoadBytes(key string, data []byte) error {
 	p.SetPreservesPitch(true).SetVolume(a.volume).SetSpeed(a.speed)
 	a.p = p
 	a.path = key
-	a.duration = p.Duration()
 	a.lastErr = ""
 	return nil
 }
@@ -100,27 +85,17 @@ func (a *AudioPlayer) Close() {
 }
 
 func (a *AudioPlayer) closeLocked() {
-	a.seekGen++
-	a.needsPrerol = false
-	a.prerollActive = false
 	if a.p != nil {
-		a.p.Stop()
 		a.p.Close()
 		a.p = nil
 	}
 	a.path = ""
-	a.duration = 0
 }
 
 func (a *AudioPlayer) Play() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.p == nil {
-		return
-	}
-	if a.needsPrerol {
-		a.needsPrerol = false
-		a.seekWithMuteLocked(a.p.Position())
 		return
 	}
 	a.p.Play()
@@ -142,9 +117,6 @@ func (a *AudioPlayer) Toggle() {
 	}
 	if a.p.Playing() {
 		a.p.Pause()
-	} else if a.needsPrerol {
-		a.needsPrerol = false
-		a.seekWithMuteLocked(a.p.Position())
 	} else {
 		a.p.Play()
 	}
@@ -156,20 +128,25 @@ func (a *AudioPlayer) Playing() bool {
 	return a.p != nil && a.p.Playing()
 }
 
+// Loading is always false for native streams. OpenStream reads the header
+// before it returns, even though sample decoding runs in the background.
+func (a *AudioPlayer) Loading() bool { return false }
+
+// CanAdvance is called only after playback stops without a pause request.
+// A native stream stops on either EOF or a decoder error.
+func (a *AudioPlayer) CanAdvance() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.p != nil && !a.p.Playing() && a.p.Err() == nil
+}
+
 func (a *AudioPlayer) Position() time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.p == nil {
 		return 0
 	}
-	pos := a.p.Position()
-	if a.prerollActive {
-		if pos < a.prerollTarget {
-			return a.prerollTarget
-		}
-		a.prerollActive = false
-	}
-	return pos
+	return clampPosition(a.p.Position(), a.p.Duration())
 }
 
 func (a *AudioPlayer) Duration() time.Duration {
@@ -178,79 +155,33 @@ func (a *AudioPlayer) Duration() time.Duration {
 	if a.p == nil {
 		return 0
 	}
-	if d := a.p.Duration(); d > 0 {
-		a.duration = d
+	return a.p.Duration()
+}
+
+func clampPosition(d, duration time.Duration) time.Duration {
+	if duration > 0 {
+		d = min(d, duration)
 	}
-	return a.duration
+	return max(0, d)
 }
 
 func (a *AudioPlayer) Seek(d time.Duration) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.p == nil {
-		a.mu.Unlock()
 		return
 	}
-	if d < 0 {
-		d = 0
-	}
-	if a.duration > 0 && d > a.duration {
-		d = a.duration
-	}
-	wasPlaying := a.p.Playing()
-	if !wasPlaying {
-		a.p.Seek(d)
-		a.needsPrerol = true
-		a.mu.Unlock()
-		return
-	}
-	a.needsPrerol = false
-	a.seekWithMuteLocked(d)
-	a.mu.Unlock()
+	a.p.Seek(clampPosition(d, a.p.Duration()))
 }
 
 func (a *AudioPlayer) SeekAndPlay(d time.Duration) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.p == nil {
-		a.mu.Unlock()
 		return
 	}
-	if d < 0 {
-		d = 0
-	}
-	if a.duration > 0 && d > a.duration {
-		d = a.duration
-	}
-	a.needsPrerol = false
-	a.seekWithMuteLocked(d)
-	a.mu.Unlock()
-}
-
-// seekWithMuteLocked mutes output for ~65ms across an MP3 seek so go-mp3's initial
-// bit-reservoir frames decode silently (eliminating the brief "chirp/scratch" artifact),
-// while pre-rolling 65ms early so the unmuted audio starts right on target.
-func (a *AudioPlayer) seekWithMuteLocked(target time.Duration) {
-	const preroll = 65 * time.Millisecond
-	seekPos := target - preroll
-	if seekPos < 0 {
-		seekPos = 0
-	}
-	a.seekGen++
-	gen := a.seekGen
-	a.prerollActive = true
-	a.prerollTarget = target
-	p := a.p
-	p.SetVolume(0)
-	p.Pause()
-	p.Seek(seekPos)
-	p.Play()
-	go func() {
-		time.Sleep(preroll)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.seekGen == gen && a.p == p && a.p != nil {
-			a.p.SetVolume(a.volume)
-		}
-	}()
+	a.p.Seek(clampPosition(d, a.p.Duration()))
+	a.p.Play()
 }
 
 func (a *AudioPlayer) SetVolume(v float64) {
@@ -292,6 +223,11 @@ func (a *AudioPlayer) Speed() float64 {
 func (a *AudioPlayer) Error() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.p != nil {
+		if err := a.p.Err(); err != nil {
+			return err.Error()
+		}
+	}
 	return a.lastErr
 }
 
@@ -306,8 +242,6 @@ func ProbeDuration(filePath string) time.Duration {
 		_ = f.Close()
 		return 0
 	}
-	d := p.Duration()
-	p.Close()
-	_ = f.Close()
-	return d
+	defer p.Close()
+	return p.Duration()
 }

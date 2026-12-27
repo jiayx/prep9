@@ -54,7 +54,8 @@
 - **Focused Review & Listening Studio**:
   - **Resizable Split Panes & Text Selection**: Drag to resize passage/transcript vs answer cards, with full text selection & copy coexisting seamlessly with click-to-locate and word-click audio seeking.
   - **Two-Way Locate & Structured Explanations**: Click `Locate` on any answer card to jump to the evidence sentence (with sentence-level fallback matching) or click a `Q#` badge in the passage to jump back to its explanation.
-  - **Listening Review**: Variable speed (`0.85x–1.25x`) without pitch distortion, top speaker labels, violet live word-synced playhead vs blue locate focus, and keyboard shortcuts (`Space`, `←` / `→`).
+  - **Listening Review** supports variable speed (`0.85x–1.25x`) and keyboard shortcuts (`Space`, `←` / `→`). The violet highlight holds briefly on the last spoken word during a pause, then clears. Click a word to play from its start. Scroll to read ahead and select **Follow** to return to the speaker.
+  - In packs with a full transcript, **Instructions** and **Example** independently hide or show those lines. The recording still plays in full. Question markers stay on the assessed passage.
 - **Learning Overview & Polished Workspace**: 22-week practice activity heatmap with hover tooltips, accuracy breakdown by question type, clickable Practice History, quick Light/Dark theme toggle, and a responsive collapsible sidebar (`< 860px`) for iPad and narrow windows.
 - **Cross-Platform & Offline-First**: Native Go desktop & iPadOS builds plus an installable WebAssembly PWA — instant startup, full offline practice after downloading packs, and automatic local progress saving.
 
@@ -98,6 +99,8 @@ Prep9 lets you manage your own test library in two ways:
 Want to create your own packs or host a custom catalog? See [PACK_FORMAT.md](./PACK_FORMAT.md).
 
 ## Run from Source
+
+The current macOS build requires macOS 13 or later.
 
 ```bash
 go test ./...
