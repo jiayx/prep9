@@ -35,6 +35,9 @@ jobs:
       - name: Build Offline PWA (WASM)
         run: bash scripts/build_web_pwa.sh
 
+      - name: Test PWA updates and offline fallback
+        run: node --test scripts/test_web_pwa.mjs
+
       - name: Sync public reading packs for same-origin Pack Store
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
