@@ -80,10 +80,22 @@ type ListeningPart struct {
 	Groups     []QuestionGroup  `json:"groups"`
 }
 
+const (
+	TranscriptInstruction = "instruction"
+	TranscriptExample     = "example"
+)
+
 type TranscriptLine struct {
 	Speaker string `json:"speaker"`
 	Voice   string `json:"voice"` // "male" | "female"
 	Text    string `json:"text"`
+	Kind    string `json:"kind,omitempty"` // omitted for the assessed recording
+}
+
+// IsPrompt identifies non-assessed speech. An example may repeat a passage
+// verbatim before the recording used for the questions.
+func (l TranscriptLine) IsPrompt() bool {
+	return l.Kind == TranscriptInstruction || l.Kind == TranscriptExample
 }
 
 type ReadingSection struct {

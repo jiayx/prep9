@@ -76,6 +76,12 @@ All media paths inside `test.json` (`audioUrl`, `imageUrl`) are **pack-relative*
 }
 ```
 
+### Spoken instructions and worked examples
+
+Keep transcript rows in playback order. Set the optional `kind` on each row of spoken instructions to `"instruction"`. For the sample conversation and its explanation played before the test, use `"example"`. Omit `kind` for the assessed recording, including any dialogue repeated from the sample.
+
+Both types of introductory material support word timing and can be hidden separately in review. The player skips them when locating question evidence. Hiding rows leaves the recording and original timing indices intact.
+
 ### `timings.json` (Optional, for Word-Synced Listening Review)
 Maps each listening part number (`"1"`–`"4"`) to an array matching `part.transcript` 1:1:
 ```json
@@ -89,9 +95,38 @@ Maps each listening part number (`"1"`–`"4"`) to an array matching `part.trans
   ]
 }
 ```
-- `s` / `e`: line start/end in seconds (`s <= e`, monotonically ordered across transcript lines).
-- `w`: per-whitespace-word `[startSec, endSec]` pairs matching `strings.Fields(line.Text)`.
-- **Producer Data Contract**: Pack generators (e.g. Whisper forced-alignment pipelines) are responsible for sanitizing ASR output before packaging — every word entry should have strictly positive duration (`startSec < endSec`) and strictly increasing `startSec` within each line (no zero-duration `[t, t]` or tied-start clusters). The client renders timestamps directly without mutating or heuristically repairing malformed alignment data.
+- `s` and `e` are the start of the first word and the end of the last word, in seconds from the beginning of the packaged recording.
+- `w` contains one `[startSec, endSec]` pair per word returned by `strings.Fields(line.Text)`. Each interval must satisfy `0 <= startSec < endSec <= audioDuration`. Intervals may touch but must never overlap, including across lines.
+- Use the playable timeline of the packaged file, including intentional leading silence. Keep the word timings independent of decoder-specific MP3 padding.
+
+### Verifying a listening pack
+
+Compare the dialogue to the entire recording, including the first and last utterances and any speech either side of a reading break. Align the corrected text against the audio. Recheck the timestamps whenever the audio start, speaking order or transcript changes. The client renders the supplied intervals directly.
+
+Measure checking time from the end of the spoken instruction to the next announcement or the end of the recording. Use the duration announced in that recording. Check the next part for excess leading silence during continuous playback. Preserve closing instructions and any time allocated for transferring answers.
+
+For a **final** announcement followed only by silence, this example adjusts a copy of the MP3. Supply the measured cue end and the announced checking time in seconds. The script requires FFmpeg and FFprobe. It checks the tail for later sounds and compares decoded speech before publishing the copy.
+
+```sh
+python3 scripts/normalize_listening_pause.py input.mp3 checked.mp3 --cue-end 350.5 --seconds 30
+```
+
+After a stream-copy cut, check that the first audio frame after any ID3 and Xing/Info or VBRI metadata can be decoded without the previous file. A nonzero `main_data_begin` can make different decoders disagree about the start time or fail when seeking back to zero.
+
+```sh
+python3 scripts/listening_mp3.py staging/cam20-t2/audio/*.mp3
+python3 scripts/listening_mp3.py --fix staging/cam20-t2/audio/*.mp3
+python3 scripts/build_listening_pack.py staging/cam20-t2 output/cam20-t2.zip
+python3 scripts/listening_mp3.py output/cam20-t2.zip
+```
+
+Use a working copy. Both `--fix` and the four-part pack builder repair an unused pointer only in an empty, unprotected MPEG-1 Layer III first frame. They check the entire decoded float32 audio with FFmpeg before replacing a file. An unsafe cut stops the build. Choose an independent cut point or re-encode from the original, then recheck the timings. The builder verifies the ZIP before publishing it. Recompute the catalog size and SHA-256 from the final ZIP.
+
+Run the native checks against a directory containing extracted, word-synced listening packs. These check transcript structure, timing bounds, question markers and audio decoding at each marker. They cannot detect omitted sentences or decide whether a marker points to the right evidence.
+
+```sh
+PREP9_LISTENING_PACKS=/path/to/packs go test ./internal/app -run '^TestListeningPacks$' -count=1 -v
+```
 
 ---
 

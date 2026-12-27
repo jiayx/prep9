@@ -703,6 +703,9 @@ func speakerColorMap(lines []pack.TranscriptLine, isDark bool) map[string]speake
 	m := make(map[string]speakerStyle)
 	idx := 0
 	for _, l := range lines {
+		if l.IsPrompt() {
+			continue
+		}
 		key := strings.TrimSpace(l.Speaker)
 		if key == "" {
 			continue
@@ -932,6 +935,10 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 
 	lineNorm := make([][]string, nLines)
 	for li, l := range lines {
+		// Keep original row indices for seeking, even when prompts are hidden.
+		if l.IsPrompt() {
+			continue
+		}
 		ws := strings.Fields(l.Text)
 		lineWordQ[li] = make([]int, len(ws))
 		norms := make([]string, len(ws))
@@ -1219,17 +1226,16 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 
 	timings := a.ActiveTimings[strconv.Itoa(part.PartNumber)]
 	spkColors := speakerColorMap(part.Transcript, wp.IsDark)
+	var hasInstructions, hasExamples bool
+	for _, l := range part.Transcript {
+		hasInstructions = hasInstructions || l.Kind == pack.TranscriptInstruction
+		hasExamples = hasExamples || l.Kind == pack.TranscriptExample
+	}
 	startQ := (part.PartNumber-1)*10 + 1
 	endQ := part.PartNumber * 10
 	partKeywords := collectAnswerKeywords(lScore.Details, startQ, endQ)
 	qToAnchor, lineQNums, lineWordQ, lineWordBadges := locateListeningQuestions(part.Transcript, lScore.Details, startQ, endQ, a.ReviewFocusQ)
 	pos := a.Audio.Position()
-	dur := a.Audio.Duration()
-	posSec := pos.Seconds()
-	durSec := dur.Seconds()
-	if durSec < 1 {
-		durSec = 1
-	}
 
 	seekToAnchor := func(anchor listeningQAnchor) {
 		if anchor.LineIdx < 0 || anchor.LineIdx >= len(timings) {
@@ -1268,7 +1274,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 			ui.Column(c).Fill().Background(t.Surface).Border(1, t.Border).Radius(12).
 				Padding(16).Gap(12).Children(func() {
 				// Part Selector Pill Bar
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 					partTabs := make([]segmentedTab, 0, len(a.ActiveTest.Listening.Parts))
 					for _, p := range a.ActiveTest.Listening.Parts {
 						partTabs = append(partTabs, segmentedTab{
@@ -1283,11 +1289,17 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 						}
 					}
 
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+						if hasInstructions {
+							ui.Checkbox(c.Key("rev-instructions"), &a.ShowInstructions, "Instructions").FontSize(12).TextColor(t.Text).Shrink(0)
+						}
+						if hasExamples {
+							ui.Checkbox(c.Key("rev-examples"), &a.ShowExamples, "Example").FontSize(12).TextColor(t.Text).Shrink(0)
+						}
 						a.viewKeywordsToggle(c, "rev-l-kw")
 						if len(timings) == len(part.Transcript) && len(timings) > 0 {
-							ui.Box(c).Padding(4, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
-								ui.Text(c, "Word-Synced · Click any word").FontSize(11).Bold().TextColor(wp.GreenFg)
+							ui.Box(c).Padding(4, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Tooltip("Click any word to play from there").Children(func() {
+								ui.Text(c, "Word-Synced").FontSize(11).Bold().TextColor(wp.GreenFg)
 							})
 						}
 					})
@@ -1309,21 +1321,16 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 				// Transcript List: Colored Speaker Pills + Click-Any-Word Audio Seeking + 60fps Karaoke
 				ui.Scroll(c.Key("rev-tr-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
 					ui.Column(c).FillWidth().Gap(8).Padding(2, 14, 16, 4).Children(func() {
-						playhead := posSec + 0.04
-						// Guarantee at most ONE active line at any playhead (prevents overlap between adjacent lines like "Sorry?" and "The")
-						activeLineIdx := -1
-						if a.Audio.Playing() {
-							for li := len(part.Transcript) - 1; li >= 0; li-- {
-								if li < len(timings) && playhead >= timings[li].Start {
-									if playhead <= timings[li].End+0.35 {
-										activeLineIdx = li
-									}
-									break
-								}
-							}
+						activeLineIdx, activeWordIdx := -1, -1
+						if a.Audio.Playing() && a.PlayingPart == part.PartNumber {
+							activeLineIdx, activeWordIdx = transcriptHighlight(timings, a.Audio.Position().Seconds(), a.Audio.Speed())
 						}
 
 						for li, line := range part.Transcript {
+							if (line.Kind == pack.TranscriptInstruction && !a.ShowInstructions) ||
+								(line.Kind == pack.TranscriptExample && !a.ShowExamples) {
+								continue
+							}
 							hasTS := li < len(timings)
 							var lineStart float64
 							if hasTS {
@@ -1359,7 +1366,16 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 
 							spk := strings.TrimSpace(line.Speaker)
 							st, ok := spkColors[spk]
-							if !ok {
+							if line.IsPrompt() {
+								st = speakerStyle{bg: wp.ChipBg, fg: wp.ChipFg}
+								if line.Kind == pack.TranscriptInstruction {
+									spk = "Instructions"
+								} else if spk == "" || spk == "Narrator" {
+									spk = "Example"
+								} else {
+									spk = "Example · " + spk
+								}
+							} else if !ok {
 								if wp.IsDark {
 									st = speakerPaletteDark[0]
 								} else {
@@ -1425,18 +1441,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 								// Full-width selectable transcript line (supports drag-select & copy + click-word audio seek)
 								words := strings.Fields(line.Text)
 								hasWordTS := hasTS && len(timings[li].Words) == len(words)
-								activeIdx := -1
-								if isPlayingLine && hasWordTS {
-									for wi := len(words) - 1; wi >= 0; wi-- {
-										wt := timings[li].Words[wi]
-										if playhead >= wt[0] {
-											if playhead <= wt[1]+0.5 {
-												activeIdx = wi
-											}
-											break
-										}
-									}
-								}
+								highlightWord := isPlayingLine && hasWordTS && activeWordIdx >= 0
 
 								type wordRange struct {
 									idx   int
@@ -1488,12 +1493,12 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 										}
 									}
 
-									isCur := wi == activeIdx
+									isCur := highlightWord && wi == activeWordIdx
 									wordQ := 0
 									if li < len(lineWordQ) && wi < len(lineWordQ[li]) {
 										wordQ = lineWordQ[li][wi]
 									}
-									isKW := a.HighlightKeywords && partKeywords[normalizeKeywordToken(w)]
+									isKW := a.HighlightKeywords && !line.IsPrompt() && partKeywords[normalizeKeywordToken(w)]
 									wBg := ui.RGBA(0, 0, 0, 0)
 									wFg := t.Text
 									if isCur {
@@ -1511,7 +1516,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 									} else if a.HighlightKeywords && (wordQ > 0 || isKW) {
 										wBg = wp.EvBg
 										wFg = wp.EvFg
-									} else if isPlayingLine && activeIdx >= 0 && wi > activeIdx {
+									} else if highlightWord && wi > activeWordIdx {
 										wFg = t.TextMuted
 									}
 									ws, we := appendSpan(ui.Span{

@@ -113,6 +113,8 @@ type App struct {
 	ReviewPart              int
 	ReviewReadingPart       int
 	HighlightKeywords       bool
+	ShowInstructions        bool
+	ShowExamples            bool
 	ReviewWrongOnly         bool
 	ReviewFocusQ            int
 	ReviewScrollPassageQ    int
@@ -164,6 +166,8 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		ReviewPart:         1,
 		ReviewReadingPart:  1,
 		HighlightKeywords:  true,
+		ShowInstructions:   true,
+		ShowExamples:       true,
 		imgCache:           map[string]ui.ImageSource{},
 	}
 	a.RefreshInstalled()
