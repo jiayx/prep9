@@ -71,7 +71,7 @@ func viewBackIconButton(key string, bg, hoverBg, bdr, fg s.Color) ui.Element {
 	return btn
 }
 
-func (a *App) viewPlayPauseButton(key string, bg, hoverBg s.Color) {
+func (a *App) viewPlayPauseButton(key string, bg, hoverBg, fg s.Color) {
 	ui.ButtonBase().Key(key).KeepFocus().Label("Play / Pause").
 		Style(s.Width(36), s.Height(30), s.Radius(6), s.Background(bg), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg))).
 		Tooltip("Play / Pause (Space)").OnClick(a.toggleAudio).Children(func() {
@@ -80,7 +80,7 @@ func (a *App) viewPlayPauseButton(key string, bg, hoverBg s.Color) {
 			if a.playback.Get().playing {
 				icon = svgPauseIcon
 			}
-			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#ffffff")))
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(fg))
 		})
 	})
 }

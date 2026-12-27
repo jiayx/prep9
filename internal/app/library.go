@@ -11,15 +11,9 @@ import (
 	"github.com/jiayx/prep9/internal/state"
 )
 
-func (a *App) viewHome() {
-	c := ui.Current()
-	bar := c.TitleBar().Get()
-	sidebarTop := max(bar.Bottom+12, 18)
-	narrow := a.narrowHome.Get()
-	if !narrow && a.SidebarOpen {
-		a.SidebarOpen = false
-	}
+const sidebarWidth = 238
 
+func (a *App) viewHome() {
 	isDark := a.State.Settings.Theme == state.ThemeDark
 	sidebarBg := s.Hex("#eef0f5")
 	sidebarBdr := s.Hex("#dfe3ec")
@@ -29,13 +23,15 @@ func (a *App) viewHome() {
 	}
 
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
-		if !narrow {
-			// Modern macOS-style tinted sidebar
-			ui.Column().Style(s.Width(238), s.NoShrink(true), s.Height(s.Fill), s.Background(sidebarBg), s.BorderColor(sidebarBdr), s.BorderWidth(0, 1, 0, 0)).
+		// Window changes should only switch sidebar modes, not remount
+		// the page or its focused search field.
+		ui.Show(func() bool { return !a.narrowHome.Get() }, func() {
+			a.SidebarOpen = false
+			ui.Column().Style(s.Width(sidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(sidebarBg), s.BorderColor(sidebarBdr), s.BorderWidth(0, 1, 0, 0)).
 				Children(func() {
-					a.viewSidebarContent(sidebarTop, sidebarBdr, false)
+					a.viewSidebarContent(sidebarBdr, false)
 				})
-		}
+		})
 
 		// Main Content Canvas
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
@@ -54,7 +50,7 @@ func (a *App) viewHome() {
 		})
 	})
 
-	if narrow && a.SidebarOpen {
+	ui.Show(func() bool { return a.narrowHome.Get() && a.SidebarOpen }, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
 			a.SidebarOpen = false
 			a.page.Notify()
@@ -67,13 +63,13 @@ func (a *App) viewHome() {
 			})
 			ui.Column().Key("sidebar-drawer-panel").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(248), s.Height(s.Fill), s.Background(sidebarBg), s.BorderColor(sidebarBdr), s.Shadow(s.BoxShadow{X: 6, Y: 0, Blur: 24, Spread: 0, Color: s.RGBA(0, 0, 0, 0.22)}), s.BorderWidth(0, 1, 0, 0)).
 				Children(func() {
-					a.viewSidebarContent(sidebarTop, sidebarBdr, true)
+					a.viewSidebarContent(sidebarBdr, true)
 				})
 		})
-	}
+	})
 }
 
-func (a *App) viewSidebarContent(sidebarTop float32, sidebarBdr s.Color, isDrawer bool) {
+func (a *App) viewSidebarContent(sidebarBdr s.Color, isDrawer bool) {
 	isDark := a.State.Settings.Theme == state.ThemeDark
 	hoverBg := s.Hex("#e3e6ee")
 	if isDark {
@@ -81,7 +77,8 @@ func (a *App) viewSidebarContent(sidebarTop float32, sidebarBdr s.Color, isDrawe
 	}
 
 	// Draggable top area clearing macOS traffic lights
-	ui.Box().Style(s.Width(s.Fill), s.Height(sidebarTop)).DragWindow()
+	bar := ui.Current().TitleBar()
+	ui.Box().Style(s.Width(s.Fill), s.Height(func() float32 { return max(bar.Get().Bottom+12, 18) })).DragWindow()
 
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Padding(4, 14, 12, 14), s.Gap(18)).Children(func() {
 		// Brand mark
@@ -152,50 +149,26 @@ func (a *App) viewSidebarContent(sidebarTop float32, sidebarBdr s.Color, isDrawe
 	})
 }
 
-// viewHomeTopBar renders a unified 52px header toolbar across all Home tabs
-// (flush with macOS traffic lights, and a clean sticky top bar on Windows, iPadOS & Web).
-func (a *App) viewHomeTopBar(title string, leftExtra func(), rightActions func()) {
-	c := ui.Current()
-	wp := workspacePalette()
-	bar := c.TitleBar().Peek()
-	hdrH := max(bar.Height, 52)
-	narrow := a.narrowHome.Peek()
-	leftPad := float32(24)
-	rightPad := max(float32(24), bar.Right+12)
-	if narrow {
-		leftPad = max(bar.Left+12, 16)
-		rightPad = max(float32(16), bar.Right+12)
-	}
-
-	ui.Row().Style(s.Width(s.Fill), s.Height(hdrH), s.NoShrink(true), s.Padding(0, rightPad, 0, leftPad), s.Background(s.Palette.Background), s.BorderColor(wp.Divider), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-			if narrow {
-				menuBtn := ui.ButtonBase().Key("home-sidebar-toggle").Style(s.Width(32), s.Height(32), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip("Toggle sidebar")
-				menuBtn.Style(s.Hover(s.Background(wp.RowHover)))
-				menuBtn.Children(func() {
-					ui.Icon(svgMenuHamburger).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Text))
-				})
-				menuBtn.OnClick(func() {
-					a.SidebarOpen = !a.SidebarOpen
-					a.page.Notify()
-				})
-			}
-			ui.Text(title).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			if leftExtra != nil {
-				leftExtra()
-			}
-		})
-		ui.Spacer().DragWindow()
-		if rightActions != nil {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(rightActions)
-		}
-	})
-}
-
-// viewHomePage enforces identical 52px topbar across all Home tabs with full-bleed body
-// so scrollbars sit flush against the window's right edge.
+// The toolbar stays above the scrolling body on every workspace tab.
 func (a *App) viewHomePage(title string, leftExtra func(), rightActions func(), body func()) {
-	a.viewHomeTopBar(title, leftExtra, rightActions)
+	wp := workspacePalette()
+	a.viewToolbar(s.Palette.Background, wp.Divider, s.Palette.TextMuted, wp.RowHover, func() {
+		ui.Show(a.narrowHome, func() {
+			menuBtn := ui.ButtonBase().Key("home-sidebar-toggle").Style(s.Width(32), s.Height(32), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip("Toggle sidebar")
+			menuBtn.Style(s.Hover(s.Background(wp.RowHover)))
+			menuBtn.Children(func() {
+				ui.Icon(svgMenuHamburger).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Text))
+			})
+			menuBtn.OnClick(func() {
+				a.SidebarOpen = !a.SidebarOpen
+				a.page.Notify()
+			})
+		})
+		ui.Text(title).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		if leftExtra != nil {
+			leftExtra()
+		}
+	}, rightActions)
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
 }
 
@@ -378,11 +351,11 @@ func (a *App) viewLibraryBody() {
 		return
 	}
 
-	// Responsive 2-column card grid (accounting for pinned 238px sidebar so card action buttons always fit)
+	// Allow room for the pinned sidebar when choosing the card columns.
 	winW := c.Size().Get().Width
 	availW := winW
-	if availW >= 860 {
-		availW -= 238
+	if !a.narrowHome.Get() {
+		availW -= sidebarWidth
 	}
 	cols := 2
 	if availW > 0 && availW < 920 {

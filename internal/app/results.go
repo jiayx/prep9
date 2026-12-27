@@ -706,14 +706,12 @@ func speakerColorMap(lines []pack.TranscriptLine, isDark bool) map[string]speake
 }
 
 func (a *App) viewResults() {
-	c := ui.Current()
 	if a.ActiveTest == nil {
 		a.Screen = ScreenHome
 		return
 	}
 
 	wp := workspacePalette()
-	bar := c.TitleBar()
 	att := a.activeAttempt()
 	lScore := scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
 	rScore := scoring.ScoreReading(a.ActiveTest, att.ReadingAnswers)
@@ -725,60 +723,52 @@ func (a *App) viewResults() {
 	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
-		// Modern Native Review Header
-		ui.Row().Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
-			b := bar.Get()
-			return style.Of(style.Height(max(b.Height+12, 56)), style.Padding(0, max(b.Right+12, 20), 0, max(b.Left+12, 20)))
-		}), style.NoShrink(true), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
-			ui.Row().Style(style.Align(style.Center), style.Gap(12)).Children(func() {
-				viewBackIconButton("res-back", style.Palette.Surface, wp.RowHover, style.Palette.Border, style.Palette.TextMuted).OnClick(func() {
-					a.Audio.Close()
-					a.syncPlayback()
-					a.Screen = ScreenHome
+		a.viewToolbar(style.Palette.Surface, style.Palette.Border, style.Palette.TextMuted, wp.RowHover, func() {
+			viewBackIconButton("res-back", style.Palette.Surface, wp.RowHover, style.Palette.Border, style.Palette.TextMuted).OnClick(func() {
+				a.Audio.Close()
+				a.syncPlayback()
+				a.Screen = ScreenHome
+				a.page.Notify()
+			})
+			ui.Text(a.ActiveTest.Title+" — Review").Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.MinWidth(0), style.SingleLine(true)).TooltipTruncated()
+		}, func() {
+			if hasListening {
+				ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.BlueBg), style.BorderWidth(1), style.BorderColor(wp.BlueBdr)).Children(func() {
+					ui.Textf("Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
+				})
+			}
+			ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr)).Children(func() {
+				ui.Textf("Reading %d/%d", rScore.RawScore, rScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
+			})
+			if a.ResultsTab == "reading" || a.ResultsTab == "listening" {
+				ui.Button("Export MD").Key("res-exp-md").OnClick(func() {
+					if a.ResultsTab == "reading" {
+						a.ExportReviewMarkdown(a.ActiveTest.Title, "reading", rScore)
+					} else {
+						a.ExportReviewMarkdown(a.ActiveTest.Title, "listening", lScore)
+					}
+				})
+			}
+			if a.ConfirmResetPackID == a.ActiveTest.ID {
+				ui.Button("Cancel").Key("res-rst-cancel").OnClick(func() {
+					a.ConfirmResetPackID = ""
 					a.page.Notify()
 				})
-				ui.Text(a.ActiveTest.Title+" — Review").Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
-			})
-
-			ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
-				if hasListening {
-					ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.BlueBg), style.BorderWidth(1), style.BorderColor(wp.BlueBdr)).Children(func() {
-						ui.Textf("Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg))
-					})
-				}
-				ui.Box().Style(style.Padding(4, 11), style.Radius(999), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr)).Children(func() {
-					ui.Textf("Reading %d/%d", rScore.RawScore, rScore.Total).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
-				})
-				if a.ResultsTab == "reading" || a.ResultsTab == "listening" {
-					ui.Button("Export MD").Key("res-exp-md").OnClick(func() {
-						if a.ResultsTab == "reading" {
-							a.ExportReviewMarkdown(a.ActiveTest.Title, "reading", rScore)
-						} else {
-							a.ExportReviewMarkdown(a.ActiveTest.Title, "listening", lScore)
-						}
-					})
-				}
-				if a.ConfirmResetPackID == a.ActiveTest.ID {
-					ui.Button("Cancel").Key("res-rst-cancel").OnClick(func() {
+				ui.Button("Confirm Restart").Key("res-rst-ok").Style(style.TextColor(style.Palette.Danger)).OnClick(func() {
+					if !hasListening {
+						_ = a.State.ResetAttempt(a.ActiveTest.ID)
 						a.ConfirmResetPackID = ""
-						a.page.Notify()
-					})
-					ui.Button("Confirm Restart").Key("res-rst-ok").Style(style.TextColor(style.Palette.Danger)).OnClick(func() {
-						if !hasListening {
-							_ = a.State.ResetAttempt(a.ActiveTest.ID)
-							a.ConfirmResetPackID = ""
-							a.OpenTest(a.ActiveTest.ID, "reading", "single")
-						} else {
-							a.RestartTest(a.ActiveTest.ID)
-						}
-					})
-				} else {
-					ui.Button("Restart Test").Key("res-rst").OnClick(func() {
-						a.ConfirmResetPackID = a.ActiveTest.ID
-						a.page.Notify()
-					})
-				}
-			})
+						a.OpenTest(a.ActiveTest.ID, "reading", "single")
+					} else {
+						a.RestartTest(a.ActiveTest.ID)
+					}
+				})
+			} else {
+				ui.Button("Restart Test").Key("res-rst").OnClick(func() {
+					a.ConfirmResetPackID = a.ActiveTest.ID
+					a.page.Notify()
+				})
+			}
 		})
 
 		// Prominent Score & Band Conversion Banner
@@ -1355,7 +1345,7 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 
 				// Sleek Audio Studio Transport Bar
 				ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(10), style.Background(wp.SubtleBg), style.BorderWidth(1), style.BorderColor(wp.SubtleBdr), style.Align(style.Center), style.Gap(8)).Children(func() {
-					a.viewPlayPauseButton("rev-play", style.Palette.Accent, style.Palette.AccentHover)
+					a.viewPlayPauseButton("rev-play", style.Palette.Accent, style.Palette.AccentHover, style.Palette.AccentText)
 					ui.Button("-5s").Key("rev-b5").KeepFocus().Tooltip("Back 5s (←)").OnClick(func() {
 						a.seekBy(-5 * time.Second)
 					})

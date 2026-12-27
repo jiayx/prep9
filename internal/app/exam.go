@@ -46,10 +46,11 @@ func (a *App) viewExam() {
 	ui.Shortcut(ui.Ctrl, ui.KeyF, func() {})
 
 	pal := paletteFor(a.State.Settings.Contrast)
-	fs := baseFontSize(a.State.Settings.TextSize)
 	att := a.activeAttempt()
-
-	if a.HideScreen {
+	fg, hover := pal.TextSecondary, pal.SurfaceAlt
+	switch {
+	case a.HideScreen:
+		fg, hover = style.Hex("#cbd5e1"), style.Hex("#1e293b")
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(16), style.Background(style.Hex("#0f172a"))).Children(func() {
 			ui.Text("IELTS").Style(style.FontSize(36), style.FontWeight(style.Bold), style.TextColor(style.Hex("#e31837")))
 			ui.Text("Screen Hidden").Style(style.FontSize(22), style.FontWeight(style.Bold), style.TextColor(style.Hex("#ffffff")))
@@ -59,44 +60,47 @@ func (a *App) viewExam() {
 				a.page.Notify()
 			})
 		})
-		return
-	}
-
-	if a.OptionsOpen {
+	case a.OptionsOpen:
+		hover = pal.Border
 		a.viewOptionsOverlay(pal)
-		return
-	}
-
-	if a.ConfirmSubmit {
+	case a.ConfirmSubmit:
 		a.viewConfirmSubmit(pal, att)
+	default:
+		a.viewExamPaper(pal, att)
 		return
 	}
 
-	// Outer Inspera frame: shifts exam shell leftwards when 300px right-side Notes drawer opens
-	examRoot := ui.Row().Key("exam-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Background(pal.Surface))
+	// These screens replace the toolbar. Keep its window control in place.
+	bar := ui.Current().TitleBar()
+	a.viewFullScreenButton(fg, hover, style.Dynamic(func() style.Attr {
+		return windowToolbar(bar.Get()).fullScreenPosition()
+	}))
+}
+
+func (a *App) viewExamPaper(pal ExamPalette, att *state.Attempt) {
+	fs := baseFontSize(a.State.Settings.TextSize)
+	// Keep the header at window width when the Notes drawer opens.
+	examRoot := ui.Column().Key("exam-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Surface))
 	examRoot.Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Background(pal.Surface)).Children(func() {
-			a.viewExamHeader(pal, att)
-
-			// Main Section Body
-			ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
-				switch a.ActiveSection {
-				case "listening":
-					a.viewListeningBody(pal, fs, att)
-				case "reading":
-					a.viewReadingBody(pal, fs, att)
-				case "writing":
-					a.viewWritingBody(pal, fs, att)
-				}
+		a.viewExamHeader(pal, att)
+		ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+					switch a.ActiveSection {
+					case "listening":
+						a.viewListeningBody(pal, fs, att)
+					case "reading":
+						a.viewReadingBody(pal, fs, att)
+					case "writing":
+						a.viewWritingBody(pal, fs, att)
+					}
+				})
+				ui.Dynamic(func() { a.answers.Get(); a.viewExamFooter(pal, att) })
 			})
-
-			ui.Dynamic(func() { a.answers.Get(); a.viewExamFooter(pal, att) })
+			if a.NotesOpen && a.ActiveSection != "writing" {
+				a.viewNotesDrawer(pal, att)
+			}
 		})
-
-		// Right-side 300px docked Notes drawer (Reading & Listening only; hidden in Writing)
-		if a.NotesOpen && a.ActiveSection != "writing" {
-			a.viewNotesDrawer(pal, att)
-		}
 	})
 	ui.Dynamic(func() { a.menus.Get(); a.viewAnnotationPopovers(pal, att) })
 	if a.LightboxImageURL != "" {
@@ -114,108 +118,88 @@ func (a *App) viewExamHeader(pal ExamPalette, att *state.Attempt) {
 		}
 	}
 
-	bar := ui.Current().TitleBar()
+	a.viewToolbar(pal.Surface, pal.Border, pal.TextSecondary, pal.SurfaceAlt, func() {
+		viewBackIconButton("exam-back-btn", pal.Surface, pal.SurfaceAlt, pal.Border, pal.TextSecondary).OnClick(func() {
+			a.Audio.Close()
+			a.syncPlayback()
+			a.Screen = ScreenHome
+			a.page.Notify()
+		})
+		ui.Text("IELTS").Key("brand-back").Style(style.FontSize(24), style.FontWeight(style.Bold), style.TextColor(pal.BrandRed), style.Cursor(style.CursorPointer)).OnClick(func() {
+			a.Audio.Close()
+			a.syncPlayback()
+			a.Screen = ScreenHome
+			a.page.Notify()
+		})
+		ui.Column().Style(style.Gap(1)).Children(func() {
+			ui.Text(a.State.CandidateID).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(pal.Text))
+			ui.Dynamic(func() {
+				a.examTime.Get()
+				rem := 0
+				if att != nil {
+					rem = att.RemainingSec[a.ActiveSection]
+				}
+				isCritical := (a.ActiveSection == "listening" && rem <= 60) || (a.ActiveSection != "listening" && rem <= 300)
+				isAlert := (a.ActiveSection == "listening" && rem <= 120) || (a.ActiveSection != "listening" && rem <= 600)
 
-	ui.Row().Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
-		b := bar.Get()
-		return style.Of(style.Height(max(b.Height+12, 56)), style.Padding(0, max(b.Right+12, 20), 0, max(b.Left+12, 20)))
-	}), style.NoShrink(true), style.Background(pal.Surface), style.BorderColor(pal.Border), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
-		// Left: Back button + Red IELTS mark + 2-line Candidate ID & Timer
-		ui.Row().Style(style.Align(style.Center), style.Gap(14)).Children(func() {
-			viewBackIconButton("exam-back-btn", pal.Surface, pal.SurfaceAlt, pal.Border, pal.TextSecondary).OnClick(func() {
-				a.Audio.Close()
-				a.syncPlayback()
-				a.Screen = ScreenHome
-				a.page.Notify()
-			})
-			ui.Text("IELTS").Key("brand-back").Style(style.FontSize(24), style.FontWeight(style.Bold), style.TextColor(pal.BrandRed), style.Cursor(style.CursorPointer)).OnClick(func() {
-				a.Audio.Close()
-				a.syncPlayback()
-				a.Screen = ScreenHome
-				a.page.Notify()
-			})
-			ui.Column().Style(style.Gap(1)).Children(func() {
-				ui.Text(a.State.CandidateID).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(pal.Text))
-				ui.Dynamic(func() {
-					a.examTime.Get()
-					rem := 0
-					if att != nil {
-						rem = att.RemainingSec[a.ActiveSection]
-					}
-					isCritical := (a.ActiveSection == "listening" && rem <= 60) || (a.ActiveSection != "listening" && rem <= 300)
-					isAlert := (a.ActiveSection == "listening" && rem <= 120) || (a.ActiveSection != "listening" && rem <= 600)
+				var timerLabel string
+				if isCritical || a.ShowExactSec {
+					timerLabel = fmt.Sprintf("%02d:%02d remaining", rem/60, rem%60)
+				} else {
+					timerLabel = fmt.Sprintf("%d minutes left", (rem+59)/60)
+				}
+				timerColor := pal.TextSecondary
+				if isAlert || isCritical {
+					timerColor = pal.AlertRed
+				}
 
-					var timerLabel string
-					if isCritical || a.ShowExactSec {
-						timerLabel = fmt.Sprintf("%02d:%02d remaining", rem/60, rem%60)
-					} else {
-						timerLabel = fmt.Sprintf("%d minutes left", (rem+59)/60)
+				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+					lbl := timerLabel
+					if a.ExamMode == "single" && a.ExamPaused {
+						lbl += " (Paused)"
 					}
-					timerColor := pal.TextSecondary
-					if isAlert || isCritical {
-						timerColor = pal.AlertRed
-					}
-
-					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-						lbl := timerLabel
-						if a.ExamMode == "single" && a.ExamPaused {
-							lbl += " (Paused)"
+					ui.Text(lbl).Key("timer-toggle").Style(style.FontSize(12), style.TextColor(timerColor), style.Cursor(style.CursorPointer)).OnClick(func() {
+						a.ShowExactSec = !a.ShowExactSec
+						a.examTime.Notify()
+					})
+					if a.ExamMode == "single" {
+						pLbl := "Pause"
+						if a.ExamPaused {
+							pLbl = "Resume"
 						}
-						ui.Text(lbl).Key("timer-toggle").Style(style.FontSize(12), style.TextColor(timerColor), style.Cursor(style.CursorPointer)).OnClick(func() {
-							a.ShowExactSec = !a.ShowExactSec
+						pb := ui.ButtonBase().Key("timer-pause").Style(style.Padding(1, 7), style.Radius(4), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Cursor(style.CursorPointer))
+						pb.Children(func() {
+							ui.Text(pLbl).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
+						})
+						pb.OnClick(func() {
+							a.ExamPaused = !a.ExamPaused
 							a.examTime.Notify()
 						})
-						if a.ExamMode == "single" {
-							pLbl := "Pause"
-							if a.ExamPaused {
-								pLbl = "Resume"
-							}
-							pb := ui.ButtonBase().Key("timer-pause").Style(style.Padding(1, 7), style.Radius(4), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Cursor(style.CursorPointer))
-							pb.Children(func() {
-								ui.Text(pLbl).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
-							})
-							pb.OnClick(func() {
-								a.ExamPaused = !a.ExamPaused
-								a.examTime.Notify()
-							})
-						}
-					})
+					}
 				})
 			})
 		})
-
-		// Right: Official Inspera clean icon/action cluster
-		ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-			if a.ActiveSection == "listening" {
-				vol := ui.NewSignal(a.Audio.Volume())
-				ui.Text("Vol").Style(style.FontSize(11), style.TextColor(pal.TextMuted))
-				ui.Slider(vol, 0, 1).Key("hdr-vol").Style(style.Width(72)).OnChange(func() { a.Audio.SetVolume(vol.Peek()) })
+	}, func() {
+		if a.ActiveSection == "listening" {
+			vol := ui.NewSignal(a.Audio.Volume())
+			ui.Text("Vol").Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+			ui.Slider(vol, 0, 1).Key("hdr-vol").Style(style.Width(72)).OnChange(func() { a.Audio.SetVolume(vol.Peek()) })
+		}
+		ui.Button("≡ Options").Key("hdr-opts").OnClick(func() {
+			a.OptionsSub = "root"
+			a.OptionsOpen = true
+			a.page.Notify()
+		})
+		if a.ActiveSection != "writing" {
+			nLabel := "Notes"
+			if notesCount > 0 {
+				nLabel = fmt.Sprintf("Notes (%d)", notesCount)
 			}
-			if a.Window != nil {
-				fsLabel := "Full"
-				if a.Window.IsFullScreen() {
-					fsLabel = "Exit"
-				}
-				ui.Button(fsLabel).Key("hdr-fs").OnClick(func() {
-					a.Window.ToggleFullScreen()
-				})
-			}
-			ui.Button("≡ Options").Key("hdr-opts").OnClick(func() {
-				a.OptionsSub = "root"
-				a.OptionsOpen = true
+			ui.Button(nLabel).Key("hdr-notes").OnClick(func() {
+				a.NotesOpen = !a.NotesOpen
 				a.page.Notify()
 			})
-			if a.ActiveSection != "writing" {
-				nLabel := "Notes"
-				if notesCount > 0 {
-					nLabel = fmt.Sprintf("Notes (%d)", notesCount)
-				}
-				ui.Button(nLabel).Key("hdr-notes").OnClick(func() {
-					a.NotesOpen = !a.NotesOpen
-					a.page.Notify()
-				})
-			}
-		})
+		}
 	})
 }
 
@@ -269,7 +253,7 @@ func (a *App) viewListeningBody(pal ExamPalette, fs float32, att *state.Attempt)
 				ui.Button("-5s").Key("l-back5").KeepFocus().Tooltip("Back 5s (←)").OnClick(func() {
 					a.seekBy(-5 * time.Second)
 				})
-				a.viewPlayPauseButton("l-play", pal.ActiveBlue, style.Hex("#1d4ed8"))
+				a.viewPlayPauseButton("l-play", pal.ActiveBlue, pal.ActiveBlue.Mix(pal.Surface, .12), pal.Surface)
 				ui.Button("+5s").Key("l-fwd5").KeepFocus().Tooltip("Forward 5s (→)").OnClick(func() {
 					a.seekBy(5 * time.Second)
 				})
@@ -1502,120 +1486,6 @@ func (a *App) viewExamFooter(pal ExamPalette, att *state.Attempt) {
 		}).OnClick(func() {
 			a.ConfirmSubmit = true
 			a.page.Notify()
-		})
-	})
-}
-
-func (a *App) viewOptionsOverlay(pal ExamPalette) {
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Surface), style.Align(style.Center), style.Padding(28, 24)).Children(func() {
-		ui.Column().Style(style.Width(640), style.MaxWidth(style.Percent(95)), style.Gap(20)).Children(func() {
-			ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
-				if a.OptionsSub != "root" {
-					ui.Button("‹ Options").Key("opt-back").OnClick(func() {
-						a.OptionsSub = "root"
-						a.page.Notify()
-					})
-				} else {
-					ui.Spacer()
-				}
-				title := "Options"
-				if a.OptionsSub == "contrast" {
-					title = "Contrast"
-				} else if a.OptionsSub == "size" {
-					title = "Text size"
-				}
-				ui.Text(title).Style(style.FontSize(22), style.FontWeight(style.Bold), style.TextColor(pal.Text))
-				ui.Button("×").Key("opt-close").OnClick(func() {
-					a.OptionsOpen = false
-					a.page.Notify()
-				})
-			})
-
-			switch a.OptionsSub {
-			case "root":
-				ui.Box().Key("opt-submit").Style(style.Width(style.Fill), style.Padding(13, 18), style.Radius(4), style.Background(style.Hex("#e31837"))).Children(func() {
-					ui.Text("Go to submission page").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Hex("#ffffff")))
-				}).OnClick(func() {
-					a.OptionsOpen = false
-					a.ConfirmSubmit = true
-					a.page.Notify()
-				})
-
-				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
-					ui.Row().Key("opt-contrast").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-						ui.Text("Contrast").Style(style.FontSize(14), style.TextColor(pal.Text))
-						ui.Text(string(a.State.Settings.Contrast)+" ›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
-					}).OnClick(func() {
-						a.OptionsSub = "contrast"
-						a.page.Notify()
-					})
-					ui.Row().Key("opt-size").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-						ui.Text("Text size").Style(style.FontSize(14), style.TextColor(pal.Text))
-						ui.Text(string(a.State.Settings.TextSize)+" ›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
-					}).OnClick(func() {
-						a.OptionsSub = "size"
-						a.page.Notify()
-					})
-					ui.Row().Key("opt-hide").Style(style.Padding(14, 16), style.Justify(style.SpaceBetween)).Children(func() {
-						ui.Text("Hide screen").Style(style.FontSize(14), style.TextColor(pal.Text))
-						ui.Text("›").Style(style.FontSize(13), style.TextColor(pal.TextSecondary))
-					}).OnClick(func() {
-						a.OptionsOpen = false
-						a.HideScreen = true
-						a.page.Notify()
-					})
-				})
-
-			case "contrast":
-				opts := []struct {
-					v state.ContrastMode
-					l string
-				}{
-					{state.ContrastStandard, "Black on white"},
-					{state.ContrastWhiteOnBlack, "White on black"},
-					{state.ContrastYellowOnBlack, "Yellow on black"},
-				}
-				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
-					for _, o := range opts {
-						sel := a.State.Settings.Contrast == o.v
-						ui.Row().Key("c-"+string(o.v)).Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-							ui.Text(o.l).Style(style.FontSize(14), style.TextColor(pal.Text))
-							if sel {
-								ui.Text("✓").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.ActiveBlue))
-							}
-						}).OnClick(func() {
-							a.State.Settings.Contrast = o.v
-							a.page.Notify()
-							_ = a.State.Save()
-						})
-					}
-				})
-
-			case "size":
-				opts := []struct {
-					v state.TextSizeMode
-					l string
-				}{
-					{state.TextSizeRegular, "Regular"},
-					{state.TextSizeLarge, "Large"},
-					{state.TextSizeExtraLarge, "Extra large"},
-				}
-				ui.Column().Style(style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4)).Children(func() {
-					for _, o := range opts {
-						sel := a.State.Settings.TextSize == o.v
-						ui.Row().Key("s-"+string(o.v)).Style(style.Padding(14, 16), style.Justify(style.SpaceBetween), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-							ui.Text(o.l).Style(style.FontSize(14), style.TextColor(pal.Text))
-							if sel {
-								ui.Text("✓").Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(pal.ActiveBlue))
-							}
-						}).OnClick(func() {
-							a.State.Settings.TextSize = o.v
-							a.page.Notify()
-							_ = a.State.Save()
-						})
-					}
-				})
-			}
 		})
 	})
 }

@@ -135,6 +135,7 @@ type App struct {
 	playback                                                  *ui.Signal[playbackState]
 	playTime                                                  *ui.Signal[float64]
 	narrowHome                                                *ui.Memo[bool]
+	fullScreen                                                *fullScreenControl
 	audioLoop                                                 *ui.FrameLoop
 	reviewTextScroll, reviewCardsScroll                       *ui.ScrollState
 
@@ -548,9 +549,14 @@ func (a *App) saveAttempt(att *state.Attempt) {
 func (a *App) View() {
 	c := ui.Current()
 	c.SetTheme(appThemeFor(a.State.Settings.Theme))
+	a.bindFullScreen()
 	a.narrowHome = ui.NewMemo(func() bool { w := c.Size().Get().Width; return w > 0 && w < 860 })
 	a.audioLoop = a.trackPlayback()
-	ui.OnCleanup(func() { a.audioLoop = nil; a.narrowHome = nil })
+	ui.OnCleanup(func() {
+		a.audioLoop = nil
+		a.narrowHome = nil
+		a.fullScreen = nil
+	})
 	ui.Show(func() bool {
 		a.page.Get()
 		return a.Screen == ScreenExam && a.ActiveTest != nil
