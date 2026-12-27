@@ -889,8 +889,10 @@ func (a *App) viewRichBlankLine(
 				qNum := qNums[i]
 				i++
 				val := ui.NewSignal(answers[qNum])
+				// The wide line spacing is for the surrounding paragraph. An
+				// inline input inherits it unless it sets its own line height.
 				ui.TextInput(val).Placeholder(strconv.Itoa(qNum)).Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)).
-					Style(style.FontSize(fs-0.5), style.Padding(2, 8), style.Margin(0, hPad), style.Width(inputW), style.MaxWidth(style.Fill), style.Height(inputH)).
+					Style(style.FontSize(fs-0.5), style.LineHeight(1.2), style.Padding(2, 8), style.Margin(0, hPad), style.Width(inputW), style.MaxWidth(style.Fill), style.Height(inputH)).
 					OnChange(func() { answers[qNum] = val.Peek(); a.ActiveQuestion = qNum; a.saveAttempt(att) }).
 					OnFocus(func(in bool) {
 						if in {
@@ -1648,7 +1650,7 @@ func (a *App) viewConfirmSubmit(pal ExamPalette, att *state.Attempt) {
 					a.RecordPracticeSubmission(a.ActiveSection)
 					if isFinal {
 						a.ResultsTab = a.ActiveSection
-						a.ReviewFocusQ = 0
+						a.ReviewFocusQ.Set(0)
 						a.ReviewWrongOnly = false
 						a.ReviewReadingPart = 1
 						a.resetReviewScroll()

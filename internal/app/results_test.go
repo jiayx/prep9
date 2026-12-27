@@ -137,7 +137,7 @@ func TestLocateListeningQuestions_AndQuotedExplanation(t *testing.T) {
 		},
 	}
 
-	anchors, lineQNums, _, badges := locateListeningQuestions(lines, details, 1, 10, 2)
+	anchors, lineQNums, _, badges := locateListeningQuestions(lines, details, 1, 10)
 	if len(anchors) != 3 {
 		t.Fatalf("expected 3 located listening questions, got %d: %+v", len(anchors), anchors)
 	}
@@ -168,17 +168,16 @@ func TestListeningFocusIncludesQuotedReply(t *testing.T) {
 		{Number: 22, CorrectAnswers: []string{"G"}, Explanation: `One asks "How about biology?" The other says "Yes, it was fascinating." Then they "talk about history next."`},
 		{Number: 23, CorrectAnswers: []string{"C"}, Explanation: `They "talk about history".`},
 	}
-	anchors, numbers, owners, badges := locateListeningQuestions(lines, details, 21, 30, 22)
+	anchors, numbers, owners, badges := locateListeningQuestions(lines, details, 21, 30)
 	if anchors[22].LineIdx != 1 || len(badges[1][0]) != 1 || len(badges[2]) != 1 ||
 		len(numbers[2]) != 1 || numbers[2][0] != 23 {
 		t.Fatalf("reply changed navigation: %v %v %v", anchors, numbers, badges)
 	}
-	if len(owners[0]) != 0 || owners[2][0] != 22 || owners[2][3] != 22 ||
-		owners[2][4] != 0 || owners[2][6] != 23 || owners[2][9] != 0 {
+	if len(owners[0]) != 0 || owners[2][0].question(22) != 22 || owners[2][3].question(22) != 22 ||
+		owners[2][4].question(22) != 0 || owners[2][6].question(22) != 23 || owners[2][9].question(22) != 0 {
 		t.Fatalf("unexpected reply or next-question highlights: %v", owners)
 	}
-	_, _, owners, _ = locateListeningQuestions(lines, details, 21, 30, 23)
-	if owners[2][0] != 0 || owners[2][6] != 23 {
+	if owners[2][0].question(23) != 0 || owners[2][6].question(23) != 23 {
 		t.Fatalf("focus change left stale highlights: %v", owners)
 	}
 }
@@ -203,20 +202,20 @@ func TestLocateListeningQuestions_SharedMultiPair(t *testing.T) {
 		},
 	}
 
-	anchors, _, _, _ := locateListeningQuestions(lines, details, 21, 30, 24)
+	anchors, _, _, _ := locateListeningQuestions(lines, details, 21, 30)
 	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
 		t.Fatalf("expected Q23->Line 1 and Q24->Line 2 (not Line 0), got %+v", anchors)
 	}
 
 	details[1].Explanation = details[0].Explanation
-	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30, 24)
+	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30)
 	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
 		t.Fatalf("repeated explanations should still locate distinct evidence, got %+v", anchors)
 	}
 
 	// Adjacent groups can both have the answer set B, C.
 	details[1].Options = []pack.QuestionOption{{Value: "B", Label: "A different choice"}}
-	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30, 24)
+	anchors, _, _, _ = locateListeningQuestions(lines, details, 21, 30)
 	if anchors[24].LineIdx != 1 {
 		t.Fatalf("inherited evidence from an unrelated group: %+v", anchors)
 	}

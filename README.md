@@ -54,8 +54,8 @@
 - **Focused Review & Listening Studio**:
   - **Resizable Split Panes & Text Selection**: Drag to resize passage/transcript vs answer cards, with full text selection & copy coexisting seamlessly with click-to-locate and word-click audio seeking.
   - **Two-Way Locate & Structured Explanations**: Click `Locate` on any answer card to jump to the evidence sentence (with sentence-level fallback matching) or click a `Q#` badge in the passage to jump back to its explanation.
-  - **Listening Review** supports variable speed (`0.85x–1.25x`) and keyboard shortcuts (`Space`, `←` / `→`). The violet highlight holds briefly on the last spoken word during a pause, then clears. Click a word to play from its start. Scroll to read ahead and select **Follow** to return to the speaker.
-  - In packs with a full transcript, **Instructions** and **Example** independently hide or show those lines. The recording still plays in full. Question markers stay on the assessed passage.
+  - **Listening Review** supports variable speed (`0.85x–1.25x`) and keyboard shortcuts (`Space`, `←` / `→`). Click a word to play from its start. Pausing keeps your place. During a gap in speech, the highlight briefly stays on the last word, then only the line stays highlighted. Scroll to read ahead and select **Follow** to return to the speaker.
+  - **Instructions** and **Example** let you hide those lines independently when the pack includes them. The recording still plays in full. Question markers stay on the assessed passage. Copying the transcript includes only the selected words, without markers, speaker labels or timestamps.
 - **Learning Overview & Polished Workspace**: 22-week practice activity heatmap with hover tooltips, accuracy breakdown by question type, clickable Practice History, quick Light/Dark theme toggle, and a responsive collapsible sidebar (`< 860px`) for iPad and narrow windows.
 - **Cross-Platform & Offline-First**: Native Go desktop & iPadOS builds plus an installable WebAssembly PWA — instant startup, full offline practice after downloading packs, and automatic local progress saving.
 

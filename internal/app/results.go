@@ -857,11 +857,11 @@ func (a *App) viewResults() {
 			sectionTabs = append(sectionTabs, segmentedTab{ID: "writing", Label: "Writing & Samples"})
 		}
 		if len(sectionTabs) > 1 {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(10, 24), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().KeepFocus().Style(style.Width(style.Fill), style.Padding(10, 24), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				viewSegmentedTabs("rtab", a.ResultsTab, sectionTabs, 13, func(picked string) {
 					a.ResultsTab = picked
 					a.resetReviewScroll()
-					a.ReviewFocusQ = 0
+					a.ReviewFocusQ.Set(0)
 					if picked == "listening" {
 						a.loadPartAudio(a.ReviewPart)
 					} else {
@@ -878,7 +878,8 @@ func (a *App) viewResults() {
 		case "listening":
 			a.viewResultsListening(lScore)
 		case "reading":
-			a.viewResultsReading(rScore)
+			// Reading highlights change how the passage is split into spans.
+			ui.Dynamic(func() { a.viewResultsReading(rScore, a.HighlightKeywords.Get()) })
 		default:
 			a.viewResultsWriting()
 		}
@@ -918,13 +919,28 @@ func tokenizeNormalized(s string) []string {
 	return out
 }
 
+// Match a part once. A shared word normally belongs to the first matching
+// question. Selecting a different question can also reveal an exact reply
+// outside the primary quote, without moving either question's jump target.
+type listeningEvidence struct {
+	primary    int
+	additional []int
+}
+
+func (e listeningEvidence) question(focus int) int {
+	if slices.Contains(e.additional, focus) {
+		return focus
+	}
+	return e.primary
+}
+
 // locateListeningQuestions locates each listening question in startQ..endQ to its best-matching
 // transcript line and word span, using quote matching, answer phrase matching, and keyword fallback.
-func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.QuestionResult, startQ, endQ, focusQ int) (map[int]listeningQAnchor, [][]int, [][]int, map[int]map[int][]int) {
+func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.QuestionResult, startQ, endQ int) (map[int]listeningQAnchor, [][]int, [][]listeningEvidence, map[int]map[int][]int) {
 	nLines := len(lines)
 	qToAnchor := make(map[int]listeningQAnchor)
 	lineQNums := make([][]int, nLines)
-	lineWordQ := make([][]int, nLines)
+	lineWordQ := make([][]listeningEvidence, nLines)
 	// lineWordBadges[li][wi] = sorted Q# badges to display right before word wi
 	lineWordBadges := make(map[int]map[int][]int)
 
@@ -935,7 +951,7 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			continue
 		}
 		ws := strings.Fields(l.Text)
-		lineWordQ[li] = make([]int, len(ws))
+		lineWordQ[li] = make([]listeningEvidence, len(ws))
 		norms := make([]string, len(ws))
 		for wi, w := range ws {
 			norms[wi] = normalizeKeywordToken(w)
@@ -1049,7 +1065,7 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 	var prevExtraAnchors []listeningQAnchor
 	var prevAnchor *listeningQAnchor
 	var prevAnswersKey string
-	var focusedQuotes []listeningQAnchor
+	quotes := make(map[int][]listeningQAnchor)
 
 	answersKey := func(ans []string) string {
 		norm := make([]string, 0, len(ans))
@@ -1082,9 +1098,9 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			if li >= 0 {
 				anc := listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
 				matchedSegAnchors = append(matchedSegAnchors, anc)
-				if d.Number == focusQ && len(d.CorrectAnswers) == 1 && len(segs) > 1 &&
+				if len(d.CorrectAnswers) == 1 && len(segs) > 1 &&
 					slices.Equal(lineNorm[li][ws:we], qToks) {
-					focusedQuotes = append(focusedQuotes, anc)
+					quotes[d.Number] = append(quotes[d.Number], anc)
 				}
 				if sc > bestScore {
 					bestScore = sc
@@ -1195,8 +1211,11 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			if anchor.WordStart >= 0 {
 				prevWord = anchor.WordStart
 				for wi := anchor.WordStart; wi < anchor.WordEnd && wi < len(lineWordQ[anchor.LineIdx]); wi++ {
-					if lineWordQ[anchor.LineIdx][wi] == 0 || d.Number == focusQ {
-						lineWordQ[anchor.LineIdx][wi] = d.Number
+					word := &lineWordQ[anchor.LineIdx][wi]
+					if word.primary == 0 {
+						word.primary = d.Number
+					} else {
+						word.additional = append(word.additional, d.Number)
 					}
 				}
 				if lineWordBadges[anchor.LineIdx] == nil {
@@ -1216,16 +1235,18 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 	// A question and the reply that explains its answer can be separate
 	// quotes. Show both on focus, with one badge and one playback target.
 	// Leave shared multi-select quotes to their individual questions.
-	next, hasNext := qToAnchor[focusQ+1]
-	for _, span := range focusedQuotes {
-		if hasNext && (span.LineIdx > next.LineIdx ||
-			span.LineIdx == next.LineIdx && span.WordEnd > next.WordStart) {
-			continue
-		}
-		words := lineWordQ[span.LineIdx]
-		for wi := span.WordStart; wi < span.WordEnd; wi++ {
-			if words[wi] == 0 {
-				words[wi] = focusQ
+	for q, spans := range quotes {
+		next, hasNext := qToAnchor[q+1]
+		for _, span := range spans {
+			if hasNext && (span.LineIdx > next.LineIdx ||
+				span.LineIdx == next.LineIdx && span.WordEnd > next.WordStart) {
+				continue
+			}
+			for wi := span.WordStart; wi < span.WordEnd; wi++ {
+				word := &lineWordQ[span.LineIdx][wi]
+				if word.primary == 0 {
+					word.additional = append(word.additional, q)
+				}
 			}
 		}
 	}
@@ -1258,7 +1279,7 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 	startQ := (part.PartNumber-1)*10 + 1
 	endQ := part.PartNumber * 10
 	partKeywords := collectAnswerKeywords(lScore.Details, startQ, endQ)
-	qToAnchor, lineQNums, lineWordQ, lineWordBadges := locateListeningQuestions(part.Transcript, lScore.Details, startQ, endQ, a.ReviewFocusQ)
+	qToAnchor, lineQNums, lineWordQ, lineWordBadges := locateListeningQuestions(part.Transcript, lScore.Details, startQ, endQ)
 
 	seekToAnchor := func(anchor listeningQAnchor) {
 		if anchor.LineIdx < 0 || anchor.LineIdx >= len(timings) {
@@ -1276,20 +1297,26 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 		a.playFrom(seekSec)
 	}
 
+	transcript := transcriptView{
+		app: a, part: part.PartNumber, palette: wp,
+		owners: lineWordQ, badges: lineWordBadges, keywords: partKeywords,
+		targets: make([][]ui.Element, len(part.Transcript)), cards: make(map[int]ui.Element),
+	}
 	locateAnswer := func(q int) {
-		a.ReviewFocusQ = q
-		a.ReviewScrollCardQ = q
 		if anchor, ok := qToAnchor[q]; ok {
 			seekToAnchor(anchor)
 		}
-		a.page.Notify()
+		transcript.focusAnswer(q)
 	}
+	transcript.locateAnswer = locateAnswer
 
 	if a.LightboxImageURL == "" {
 		a.audioShortcuts()
 	}
 
-	ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(16, 0, 16, 24)).Children(func() {
+	// A pointer click on a part, checkbox or answer must not redirect Space
+	// and the arrow keys away from playback. Tab still focuses each control.
+	ui.Box().KeepFocus().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(16, 0, 16, 24)).Children(func() {
 		ui.SplitPercent(a.ReviewSplitPct, func() {
 			// Left: Native Audio Studio + Click-Any-Word Karaoke Transcript
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Padding(16), style.Gap(12)).Children(func() {
@@ -1305,7 +1332,7 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 					viewSegmentedTabs("rev-p", strconv.Itoa(a.ReviewPart), partTabs, 12.5, func(picked string) {
 						if num, err := strconv.Atoi(picked); err == nil {
 							a.ReviewPart = num
-							a.ReviewFocusQ = 0
+							a.ReviewFocusQ.Set(0)
 							a.resetReviewScroll()
 							a.loadPartAudio(num)
 						}
@@ -1323,11 +1350,6 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 							ui.Checkbox(a.FollowTranscript, "Follow").Key("rev-follow").Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.NoShrink(true)).Tooltip("Keep the spoken word in view. Scroll to read ahead.")
 						}
 						a.viewKeywordsToggle("rev-l-kw")
-						if len(timings) == len(part.Transcript) && len(timings) > 0 {
-							ui.Box().Style(style.Padding(4, 10), style.Radius(999), style.Background(wp.GreenBg), style.BorderWidth(1), style.BorderColor(wp.GreenBdr)).Tooltip("Click any word to play from there").Children(func() {
-								ui.Text("Word-Synced").Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
-							})
-						}
 					})
 				})
 
@@ -1346,24 +1368,17 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 
 				// Transcript List: Colored Speaker Pills + Click-Any-Word Audio Seeking + 60fps Karaoke
 				viewport := ui.ScrollView().Key("rev-tr-"+strconv.Itoa(part.PartNumber)).TrackScroll(a.reviewTextScroll).Style(style.Width(style.Fill), style.Grow(1))
-				transcript := transcriptView{
-					app: a, part: part.PartNumber, viewport: viewport, palette: wp,
-					owners: lineWordQ, badges: lineWordBadges, keywords: partKeywords, locateAnswer: locateAnswer,
-				}
+				transcript.viewport = viewport
 				viewport.OnScroll(func(ev ui.ScrollEvent) bool {
 					if ev.DY != 0 && a.playback.Peek().playing {
 						a.FollowTranscript.Set(false)
 					}
 					return false
 				}).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Padding(2, 14, 16, 4)).Children(func() {
-						current := ui.NewMemo(func() spokenWord {
-							clock := a.playback.Get()
-							if !clock.playing || clock.part != part.PartNumber {
-								return spokenWord{-1, -1}
-							}
-							li, wi := transcriptHighlight(timings, a.playTime.Get(), clock.speed)
-							return spokenWord{li, wi}
+					body := ui.Column().Selectable().CopyData(copyTranscript).Style(style.Width(style.Fill), style.Gap(8), style.Padding(2, 14, 16, 4))
+					body.Children(func() {
+						transcript.cursor = ui.NewMemo(func() transcriptCursor {
+							return a.reviewCursor(part, timings)
 						})
 						for li, line := range part.Transcript {
 							render := func() {
@@ -1373,15 +1388,13 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 									lineStart = timings[li].Start
 								}
 								active := ui.NewMemo(func() int {
-									cur := current.Get()
+									cur := transcript.cursor.Get()
 									if cur.line == li {
-										return cur.word
+										return cur.highlightedWord()
 									}
 									return -1
 								})
-								focus, located := qToAnchor[a.ReviewFocusQ]
-								isFocusedLine := located && focus.LineIdx == li
-								isPlayingLine := ui.NewMemo(func() bool { return current.Get().line == li })
+								isCurrentLine := ui.NewMemo(func() bool { return transcript.cursor.Get().line == li })
 								spk := strings.TrimSpace(line.Speaker)
 								st, ok := spkColors[spk]
 								if line.IsPrompt() {
@@ -1401,16 +1414,13 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 									}
 								}
 
-								lineCard := ui.Column().Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li)).Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(10), style.Dynamic(func() style.Attr { return transcriptCardStyle(wp, isPlayingLine.Get(), isFocusedLine) }), style.Gap(6))
-								if a.ReviewScrollTranscriptQ > 0 {
-									if anc, ok := qToAnchor[a.ReviewScrollTranscriptQ]; ok && anc.LineIdx == li {
-										lineCard.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
-										a.ReviewScrollTranscriptQ = 0
-									}
-								}
+								lineCard := ui.Column().Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li)).Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(10), style.Dynamic(func() style.Attr {
+									focus, located := qToAnchor[a.ReviewFocusQ.Get()]
+									return transcriptCardStyle(wp, isCurrentLine.Get(), located && focus.LineIdx == li)
+								}), style.Gap(6))
 								lineCard.Children(func() {
 									// Compact single-line header row: Speaker pill (auto-width, never wraps) + Timestamp + Q# jump chips
-									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+									ui.Row().Unselectable().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 										if spk != "" {
 											ui.Box().Style(style.Padding(2, 9), style.Radius(999), style.Background(st.bg), style.NoShrink(true)).Children(func() {
 												ui.Text(spk).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(st.fg), style.SingleLine(true))
@@ -1426,21 +1436,14 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 												a.playFrom(lineStart)
 											})
 										}
-										for _, qn := range lineQNums[li] {
-											qNum := qn
-											isFocus := a.ReviewFocusQ == qNum
-											bg := wp.EvBadgeBg
-											fg := wp.EvBadgeFg
-											bdr := wp.AmberBdr
-											if isFocus {
-												bg = style.Palette.Accent
-												fg = style.Palette.AccentText
-												bdr = style.Palette.Accent
-											}
+										for _, qNum := range lineQNums[li] {
+											focused := func() bool { return a.ReviewFocusQ.Get() == qNum }
 											chip := ui.ButtonBase().Key(fmt.Sprintf("trl-qchip-%d-%d-%d", part.PartNumber, li, qNum)).
-												Style(style.Padding(2, 8), style.Radius(999), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Cursor(style.CursorPointer), style.NoShrink(true))
+												Style(style.Padding(2, 8), style.Radius(999), style.Background(wp.EvBadgeBg), style.BorderWidth(1), style.BorderColor(wp.AmberBdr), style.Cursor(style.CursorPointer), style.NoShrink(true),
+													style.When(focused, style.Background(style.Palette.Accent), style.BorderColor(style.Palette.Accent)))
 											chip.Children(func() {
-												ui.Textf("Q%d", qNum).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+												ui.Textf("Q%d", qNum).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(wp.EvBadgeFg), style.SingleLine(true),
+													style.When(focused, style.TextColor(style.Palette.AccentText)))
 											})
 											chip.OnClick(func() { locateAnswer(qNum) })
 										}
@@ -1461,6 +1464,9 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 							default:
 								render()
 							}
+						}
+						if len(timings) > 0 {
+							transcript.follow(body)
 						}
 					})
 				})
@@ -1487,16 +1493,15 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 							qNum := d.Number
 							var onLocate func()
 							if anc, ok := qToAnchor[qNum]; ok {
-								anchor := anc
 								onLocate = func() {
-									a.ReviewFocusQ = qNum
-									a.HighlightKeywords = true
-									a.ReviewScrollTranscriptQ = qNum
-									seekToAnchor(anchor)
-									a.page.Notify()
+									seekToAnchor(anc)
+									a.ReviewFocusQ.Set(qNum)
+									a.HighlightKeywords.Set(true)
+									// An explicit jump should reveal the evidence even with Follow off.
+									transcript.reveal(anc)
 								}
 							}
-							a.viewAnswerCard(d, "定位音频 ↗", onLocate)
+							transcript.cards[qNum] = a.viewAnswerCard(d, "定位音频 ↗", onLocate)
 						}
 						if shown == 0 && a.ReviewWrongOnly {
 							ui.Text("No wrong answers in this part — great job!").Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.Padding(12, 4))
@@ -1508,7 +1513,7 @@ func (a *App) viewResultsListening(lScore scoring.SectionScore) {
 	})
 }
 
-func (a *App) viewResultsReading(rScore scoring.SectionScore) {
+func (a *App) viewResultsReading(rScore scoring.SectionScore, highlight bool) {
 	wp := workspacePalette()
 	var passage *pack.ReadingPassage
 	for i := range a.ActiveTest.Reading.Passages {
@@ -1537,7 +1542,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 		}
 	}
 	var kw map[string]bool
-	if a.HighlightKeywords {
+	if highlight {
 		kw = collectAnswerKeywords(rScore.Details, minQ, maxQ)
 	}
 	// Precompute per-paragraph evidence matches & which questions can be located in the passage.
@@ -1547,7 +1552,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 	qToParaIdx := map[int]int{}
 	for idx, para := range passage.Paragraphs {
 		ms, qns := findParagraphEvidenceMatches(idx, para.Text, allQuotes)
-		if a.HighlightKeywords {
+		if highlight {
 			paraMatches[idx] = ms
 			paraQNums[idx] = qns
 		}
@@ -1589,7 +1594,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 		if _, exists := qToParaIdx[d.Number]; !exists {
 			qToParaIdx[d.Number] = pIdx
 		}
-		if a.HighlightKeywords {
+		if highlight {
 			paraMatches[pIdx] = append(paraMatches[pIdx], evidenceMatch{QNum: d.Number, Start: sp.Start, End: sp.End})
 			sort.Slice(paraMatches[pIdx], func(i, j int) bool {
 				if paraMatches[pIdx][i].Start != paraMatches[pIdx][j].Start {
@@ -1607,7 +1612,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 	for qn, pIdx := range qParaHint {
 		if _, exists := qToParaIdx[qn]; !exists && pIdx >= 0 && pIdx < len(passage.Paragraphs) {
 			qToParaIdx[qn] = pIdx
-			if a.HighlightKeywords {
+			if highlight {
 				appendParaQNum(pIdx, qn)
 			}
 		}
@@ -1634,7 +1639,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 			}
 			if found {
 				qToParaIdx[d.Number] = idx
-				if a.HighlightKeywords {
+				if highlight {
 					paraQNums[idx] = append(paraQNums[idx], d.Number)
 					sort.Ints(paraQNums[idx])
 				}
@@ -1659,7 +1664,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 						if num, err := strconv.Atoi(picked); err == nil {
 							a.ReviewReadingPart = num
 							a.resetReviewScroll()
-							a.ReviewFocusQ = 0
+							a.ReviewFocusQ.Set(0)
 						}
 						a.page.Notify()
 					})
@@ -1689,7 +1694,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 										}
 										for _, qn := range paraQNums[idx] {
 											qNum := qn
-											isFocus := a.ReviewFocusQ == qNum
+											isFocus := a.ReviewFocusQ.Peek() == qNum
 											bg := wp.EvBadgeBg
 											fg := wp.EvBadgeFg
 											bdr := wp.AmberBdr
@@ -1704,7 +1709,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 												ui.Textf("Q%d", qNum).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(fg))
 											})
 											chip.OnClick(func() {
-												a.ReviewFocusQ = qNum
+												a.ReviewFocusQ.Set(qNum)
 												a.ReviewScrollCardQ = qNum
 												a.page.Notify()
 											})
@@ -1716,7 +1721,7 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 									if para.Label != "" {
 										ui.Text(para.Label).Style(style.FontSize(15.5), style.FontWeight(style.Bold), style.LineHeight(1.85), style.TextColor(style.Palette.Text), style.Width(22), style.NoShrink(true))
 									}
-									spans, hits := buildReviewHighlightedSpansWithPalette(para.Text, 15.5, style.Palette.Text, kw, paraMatches[idx], a.ReviewFocusQ, wp)
+									spans, hits := buildReviewHighlightedSpansWithPalette(para.Text, 15.5, style.Palette.Text, kw, paraMatches[idx], a.ReviewFocusQ.Peek(), wp)
 									// Native inline links keep selection and wrapping in the same layout.
 									byStart := make(map[int]int, len(hits))
 									for _, hit := range hits {
@@ -1727,8 +1732,8 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 										for _, sp := range spans {
 											run := ui.Text(sp.Text).Style(sp.Style)
 											if question := byStart[offset]; question > 0 {
-												run.OnClick(func() {
-													a.ReviewFocusQ = question
+												run.Style(style.Hover(style.Underline(false))).OnClick(func() {
+													a.ReviewFocusQ.Set(question)
 													a.ReviewScrollCardQ = question
 													a.page.Notify()
 												})
@@ -1763,8 +1768,8 @@ func (a *App) viewResultsReading(rScore scoring.SectionScore) {
 							var onLocate func()
 							if _, canLocate := qToParaIdx[qNum]; canLocate {
 								onLocate = func() {
-									a.ReviewFocusQ = qNum
-									a.HighlightKeywords = true
+									a.ReviewFocusQ.Set(qNum)
+									a.HighlightKeywords.Set(true)
 									a.ReviewScrollPassageQ = qNum
 									a.page.Notify()
 								}
@@ -1852,7 +1857,7 @@ func (a *App) viewWrongOnlyBar(key string) {
 	})
 }
 
-func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLocate func()) {
+func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLocate func()) ui.Element {
 	wp := workspacePalette()
 	canLocate := onLocate != nil
 	pillBg := wp.RedBg
@@ -1868,17 +1873,11 @@ func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLoc
 		badge = "Blank"
 	}
 
-	isFocused := canLocate && a.ReviewFocusQ == d.Number
-	cardBg := style.Palette.Surface
-	cardBdr := style.Palette.Border
-	cardBdrW := float32(1)
-	if isFocused {
-		cardBg = wp.FocusCardBg
-		cardBdr = wp.FocusCardBdr
-		cardBdrW = 1.5
-	}
-
-	card := ui.Column().Key(fmt.Sprintf("ac-%d", d.Number)).Style(style.Width(style.Fill), style.Padding(12, 14), style.Radius(10), style.Background(cardBg), style.BorderWidth(cardBdrW), style.BorderColor(cardBdr), style.Gap(8))
+	// Keep the border width fixed. Changing it can rewrap the answer and
+	// move subsequent cards under the pointer while switching questions.
+	focused := func() bool { return canLocate && a.ReviewFocusQ.Get() == d.Number }
+	card := ui.Column().Key(fmt.Sprintf("ac-%d", d.Number)).Style(style.Width(style.Fill), style.Padding(12, 14), style.Radius(10), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Gap(8),
+		style.When(focused, style.Background(wp.FocusCardBg), style.BorderColor(wp.FocusCardBdr)))
 	if a.ReviewScrollCardQ == d.Number {
 		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
 		a.ReviewScrollCardQ = 0
@@ -1907,15 +1906,10 @@ func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLoc
 					ui.Textf("Q%d", d.Number).Style(style.FontSize(11.5), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 				})
 				if canLocate {
-					locBg := wp.BlueBg
-					locFg := wp.BlueFg
-					if isFocused {
-						locBg = style.Palette.Accent
-						locFg = style.Palette.AccentText
-					}
-					locBtn := ui.ButtonBase().Key(fmt.Sprintf("ac-loc-%d", d.Number)).Style(style.Padding(2, 8), style.Radius(999), style.Background(locBg), style.Cursor(style.CursorPointer))
+					locBtn := ui.ButtonBase().Key(fmt.Sprintf("ac-loc-%d", d.Number)).Style(style.Padding(2, 8), style.Radius(999), style.Background(wp.BlueBg), style.Cursor(style.CursorPointer),
+						style.When(focused, style.Background(style.Palette.Accent)))
 					locBtn.Children(func() {
-						ui.Text(headerLocateLabel).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(locFg))
+						ui.Text(headerLocateLabel).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.BlueFg), style.When(focused, style.TextColor(style.Palette.AccentText)))
 					})
 					locBtn.OnClick(func() {
 						onLocate()
@@ -1970,6 +1964,7 @@ func (a *App) viewAnswerCard(d scoring.QuestionResult, locateLabel string, onLoc
 	if canLocate {
 		card.OnClick(onLocate)
 	}
+	return card
 }
 
 type explanationSection struct {

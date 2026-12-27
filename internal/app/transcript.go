@@ -11,11 +11,25 @@ const (
 	pauseHold      = 0.240
 )
 
-// transcriptHighlight derives a single line and word from the audible clock.
-// It only delays transitions. Seeking, pausing and switching parts need no
-// playback history, and click targets keep their original audio timestamps.
-func transcriptHighlight(rows []pack.AlignedLineTiming, position, speed float64) (line, word int) {
-	line, word = -1, -1
+// Keep the last spoken word as a scroll target even after its highlight
+// fades. This also works when seeking straight into a long pause.
+type transcriptCursor struct {
+	line, word int
+	inGap      bool
+}
+
+func (c transcriptCursor) highlightedWord() int {
+	if c.inGap {
+		return -1
+	}
+	return c.word
+}
+
+// transcriptAt uses the audible position both while playing and paused.
+// It only delays transitions. Click targets keep their original timestamps.
+func (clock playbackState) transcriptAt(rows []pack.AlignedLineTiming, position float64) transcriptCursor {
+	line, word := -1, -1
+	speed := clock.speed
 	var next, clearAt float64
 scan:
 	for li, row := range rows {
@@ -30,7 +44,12 @@ scan:
 		}
 		for wi, interval := range row.Words {
 			start, end := interval[0], interval[1]
-			showAt := max(start, min(next, start+maxWordDelay*speed))
+			// Short words need time on screen in continuous speech. Never
+			// hold a word the user skipped when scrubbing or clicking.
+			showAt := start
+			if !clock.scrubbing && start > clock.seekStart {
+				showAt = max(start, min(next, start+maxWordDelay*speed))
+			}
 			if showAt > position {
 				break scan
 			}
@@ -39,8 +58,5 @@ scan:
 			clearAt = max(next, end+pauseHold*speed)
 		}
 	}
-	if position >= clearAt {
-		return -1, -1
-	}
-	return line, word
+	return transcriptCursor{line: line, word: word, inGap: position >= clearAt}
 }

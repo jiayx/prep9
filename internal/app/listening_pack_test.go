@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -34,15 +35,29 @@ func TestPlaybackControls(t *testing.T) {
 		})
 	}, 620, 160)
 	defer screen.Close()
-	if err := screen.Click("1x"); err != nil {
-		t.Fatal(err)
-	}
-	screen.Key(0, ui.KeySpace)
 	screen.Frame()
-	if !space || a.Audio.Speed() != 1.15 {
-		t.Fatal("clicking the speed button captured the playback shortcut")
+	button, ok := screen.Find("1x")
+	if !ok {
+		t.Fatal("missing playback speed button")
 	}
-	a.playback.Set(playbackState{duration: 7 * time.Minute, speed: 1.15})
+	for _, label := range []string{"1x", "1.15x", "1.25x", "0.85x"} {
+		if r, ok := screen.Find(label); !ok || r != button {
+			t.Fatalf("speed %s changed button bounds from %v to %v", label, button, r)
+		}
+		if err := screen.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		space = false
+		screen.Key(0, ui.KeySpace)
+		screen.Frame()
+		if !space {
+			t.Fatalf("clicking %s captured the playback shortcut", label)
+		}
+	}
+	if a.Audio.Speed() != 1 {
+		t.Fatal("speed cycle did not return to 1x")
+	}
+	a.playback.Set(playbackState{duration: 7 * time.Minute, speed: 1})
 	trackAt := func(seconds float64) ui.Rect {
 		a.playTime.Set(seconds)
 		screen.Frame()
@@ -65,7 +80,8 @@ func TestInlineTranscriptBadge(t *testing.T) {
 		ui.Current().SetTheme(appThemeFor("light"))
 		v := transcriptView{
 			app: a, part: 3, palette: workspacePalette(),
-			owners: [][]int{{0, 22}}, badges: map[int]map[int][]int{0: {1: {22}}},
+			owners: [][]listeningEvidence{{{}, {primary: 22}}}, badges: map[int]map[int][]int{0: {1: {22}}},
+			targets:      make([][]ui.Element, 1),
 			locateAnswer: func(n int) { located = n },
 		}
 		active := ui.NewMemo(func() int { return -1 })
@@ -81,8 +97,53 @@ func TestInlineTranscriptBadge(t *testing.T) {
 	if err := screen.Click("two."); err != nil {
 		t.Fatal(err)
 	}
-	if a.ReviewFocusQ != 22 {
+	if a.ReviewFocusQ.Peek() != 22 {
 		t.Fatal("evidence word lost its click target next to the badge")
+	}
+}
+
+func listeningReviewScreen(t *testing.T, a *App, score scoring.SectionScore, width, height float32) *ui.Tester {
+	t.Helper()
+	screen := ui.NewTester(func() {
+		ui.Current().SetTheme(appThemeFor("light"))
+		a.viewResultsListening(score)
+	}, width, height)
+	t.Cleanup(screen.Close)
+	screen.Frame()
+	return screen
+}
+
+func TestTranscriptCopySkipsControlsButKeepsSpokenNumbers(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	const first = "Visit Café Central after lunch."
+	const second = "Take the Q23 bus."
+	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{{
+		PartNumber: 1,
+		Transcript: []pack.TranscriptLine{
+			{Speaker: "Rosa", Text: first},
+			{Speaker: "Sam", Text: second},
+		},
+	}}}}
+	score := scoring.SectionScore{Details: []scoring.QuestionResult{
+		{Number: 1, CorrectAnswers: []string{"lunch"}, Explanation: "Rosa says “after lunch”."},
+		{Number: 2, CorrectAnswers: []string{"bus"}, Explanation: "Sam says “the Q23 bus”."},
+	}}
+	screen := listeningReviewScreen(t, a, score, 1280, 680)
+	start, startOK := screen.Find("Café")
+	end, endOK := screen.Find("lunch.")
+	if !startOK || !endOK {
+		t.Fatalf("missing transcript words in %v", screen.Texts())
+	}
+	screen.Drag(ui.Point{X: start.X + 1, Y: start.Center().Y}, ui.Point{X: end.X + end.W - 1, Y: end.Center().Y})
+	screen.Key(ui.Cmd, ui.KeyC)
+	if got := screen.Clipboard(); got != "Café Central after lunch." {
+		t.Fatalf("partial copy across an inline badge: %q", got)
+	}
+	screen.Command("selectAll")
+	screen.Command("copy")
+	if got := screen.Clipboard(); got != first+"\n"+second {
+		t.Fatalf("copy across speakers: %q", got)
 	}
 }
 
@@ -102,12 +163,10 @@ func TestReviewTranscriptVisibility(t *testing.T) {
 		{Start: 5, End: 6, Words: []pack.WordTiming{{5, 6}}},
 		{Start: 9, End: 10, Words: []pack.WordTiming{{9, 10}}},
 	}}
-	screen := ui.NewTester(func() {
-		c := ui.Current()
-		c.SetTheme(appThemeFor("light"))
-		a.viewResultsListening(scoring.SectionScore{})
-	}, 1280, 780)
-	defer screen.Close()
+	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 1280, 780)
+	if _, found := screen.Find("Word-Synced"); found {
+		t.Fatal("redundant sync label is visible")
+	}
 	for _, step := range []struct {
 		click                 string
 		instructions, example bool
@@ -130,27 +189,180 @@ func TestReviewTranscriptVisibility(t *testing.T) {
 			}
 		}
 	}
+	screen.Key(0, ui.KeySpace)
+	if !a.ShowExamples.Peek() {
+		t.Fatal("Space toggled the clicked checkbox instead of playback")
+	}
+	for range 8 {
+		screen.Key(0, ui.KeyTab)
+		if screen.Focused("Example") {
+			break
+		}
+	}
+	if !screen.Focused("Example") {
+		t.Fatal("cannot reach Example with Tab")
+	}
+	screen.Key(0, ui.KeySpace)
+	if a.ShowExamples.Peek() {
+		t.Fatal("Space should toggle a keyboard-focused checkbox")
+	}
+}
+
+func TestPausedTranscriptKeepsItsPlace(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	part := pack.ListeningPart{PartNumber: 2, Transcript: []pack.TranscriptLine{
+		{Kind: pack.TranscriptInstruction}, {Kind: pack.TranscriptExample}, {}, {Kind: pack.TranscriptInstruction}, {},
+	}}
+	var rows []pack.AlignedLineTiming
+	for _, start := range []float64{1, 3, 5, 7, 12} {
+		rows = append(rows, pack.AlignedLineTiming{Start: start, End: start + 1, Words: []pack.WordTiming{{start, start + 1}}})
+	}
+	check := func(position float64, line, word int) {
+		t.Helper()
+		a.playTime.Set(position)
+		got := a.reviewCursor(&part, rows)
+		if got.line != line || got.highlightedWord() != word {
+			t.Fatalf("at %gs, cursor %+v, want line %d and word %d", position, got, line, word)
+		}
+	}
+	a.playback.Set(playbackState{part: 2, speed: 1, playing: true})
+	check(5.5, 2, 0)
+	a.playback.Set(playbackState{part: 2, speed: 1})
+	check(5.5, 2, 0)
+	check(6.1, 2, 0)
+	check(6.8, 2, -1)
+	check(7.1, 3, 0)
+	a.ShowInstructions.Set(false)
+	a.ShowExamples.Set(false)
+	check(7.1, 2, -1)
+	check(11.9, 2, -1)
+	check(12.1, 4, 0)
+	check(3.3, -1, -1)
+	check(0, -1, -1)
+	a.playback.Set(playbackState{part: 1, speed: 1})
+	check(5.5, -1, -1)
+}
+
+func TestPausedScrubLandsAtWordBoundary(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	const rate = 44100
+	var wav bytes.Buffer
+	if err := audio.NewSound(rate, 1, make([]float32, 3*rate)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Audio.LoadBytes("boundary", wav.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	// At 44.1 kHz, sample 88641 can round down to 2.009999999 seconds.
+	rows := []pack.AlignedLineTiming{{Start: 1.97, End: 2.4, Words: []pack.WordTiming{{1.97, 2.01}, {2.01, 2.4}}}}
+	a.scrub(true)
+	a.playTime.Set(2.01)
+	a.scrub(false)
+	clock := a.playback.Peek()
+	cur := clock.transcriptAt(rows, a.playTime.Peek())
+	if clock.scrubbing || clock.playing || cur.highlightedWord() != 1 {
+		t.Fatalf("scrub to 2.01s left clock %+v, cursor %+v", clock, cur)
+	}
+}
+
+func TestLocateEvidenceWithFollowOff(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	a.FollowTranscript.Set(false)
+	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{{
+		PartNumber: 1,
+		Transcript: []pack.TranscriptLine{{Text: strings.Repeat("Intro ", 300) + "End of discussion."}},
+	}}}}
+	score := scoring.SectionScore{Details: []scoring.QuestionResult{
+		{Number: 1, CorrectAnswers: []string{"discussion"}, Explanation: "She says “End of discussion”."},
+	}}
+	screen := listeningReviewScreen(t, a, score, 960, 420)
+	if err := screen.Click("定位音频 ↗"); err != nil {
+		t.Fatal(err)
+	}
+	screen.Advance(250 * time.Millisecond)
+	r, ok := screen.Find("End")
+	if !ok || r.Y <= 0 || r.Y+r.H >= 420 || a.FollowTranscript.Peek() {
+		t.Fatalf("question jump lost the end of a long paragraph: %v", r)
+	}
+}
+
+func TestListeningFocusKeepsBothPanesInPlace(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{{
+		PartNumber: 1,
+		Transcript: []pack.TranscriptLine{
+			{Text: "How about biology?"},
+			{Text: "It was fascinating. Next comes history."},
+		},
+	}}}}
+	score := scoring.SectionScore{Details: []scoring.QuestionResult{
+		{Number: 1, Prompt: "First question", CorrectAnswers: []string{"A"}, Explanation: "She asks “How about biology?” He replies “It was fascinating.”"},
+		{Number: 2, Prompt: "Second question", CorrectAnswers: []string{"B"}, Explanation: "He says “Next comes history.”"},
+	}}
+	builds := 0
+	screen := ui.NewTester(func() {
+		ui.Current().SetTheme(appThemeFor("light"))
+		ui.Dynamic(func() {
+			a.page.Get()
+			builds++
+			a.viewResultsListening(score)
+		})
+	}, 1280, 820)
+	defer screen.Close()
+	screen.Frame()
+	bounds := func(text string) ui.Rect {
+		t.Helper()
+		r, ok := screen.Find(text)
+		if !ok {
+			t.Fatalf("missing %q", text)
+		}
+		return r
+	}
+	word, card := bounds("history."), bounds("Second question")
+	for _, step := range []struct {
+		label    string
+		focus    int
+		keywords bool
+	}{
+		{"biology?", 1, true},
+		{"Keywords: On", 1, false},
+		{"Second question", 2, true},
+		{"biology?", 1, true},
+		{"history.", 2, true},
+	} {
+		if err := screen.Click(step.label); err != nil {
+			t.Fatal(err)
+		}
+		screen.Frame()
+		if a.ReviewFocusQ.Peek() != step.focus || a.HighlightKeywords.Peek() != step.keywords {
+			t.Fatalf("after %q: focus %d, keywords %v", step.label, a.ReviewFocusQ.Peek(), a.HighlightKeywords.Peek())
+		}
+		if builds != 1 || bounds("history.") != word || bounds("Second question") != card {
+			t.Fatalf("clicking %q rebuilt or shifted the review", step.label)
+		}
+	}
 }
 
 func TestFollowTranscriptRespectsManualScroll(t *testing.T) {
 	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
 	defer a.Audio.Close()
 	var words []string
-	row := pack.AlignedLineTiming{End: 200}
+	row := pack.AlignedLineTiming{Start: 0.5, End: 200}
 	for i := range 200 {
 		words = append(words, fmt.Sprintf("word%03d", i))
 		row.Words = append(row.Words, pack.WordTiming{float64(i), float64(i + 1)})
 	}
+	row.Words[0][0] = row.Start
+	row.Words[110][1] = 110.3
 	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{{
 		PartNumber: 1, Transcript: []pack.TranscriptLine{{Text: strings.Join(words, " ")}},
 	}}}}
 	a.ActiveTimings = pack.TestTimings{"1": {row}}
-	screen := ui.NewTester(func() {
-		ui.Current().SetTheme(appThemeFor("light"))
-		a.viewResultsListening(scoring.SectionScore{})
-	}, 980, 420)
-	defer screen.Close()
-	screen.Frame()
+	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 980, 420)
 	a.playback.Set(playbackState{part: 1, playing: true, duration: 200 * time.Second, speed: 1})
 	a.playTime.Set(120.5)
 	screen.Frame()
@@ -178,6 +390,100 @@ func TestFollowTranscriptRespectsManualScroll(t *testing.T) {
 	screen.Advance(time.Second)
 	if a.reviewTextScroll.Y() <= manual {
 		t.Fatal("follow did not return to current word")
+	}
+
+	// During a scrub the preview can cross many pages. Land once, at the
+	// final word, even when paused and the time doesn't change on release.
+	last := a.reviewTextScroll.Y()
+	paused := playbackState{part: 1, speed: 1, duration: 200 * time.Second, scrubbing: true}
+	a.playback.Set(paused)
+	a.playTime.Set(4.5)
+	screen.Frame()
+	if a.reviewTextScroll.Y() != last {
+		t.Fatal("moved the page during a scrub")
+	}
+	inView := func(index int) {
+		t.Helper()
+		screen.Advance(250 * time.Millisecond)
+		r, ok := screen.Find(words[index])
+		if !ok || r.Y <= 0 || r.Y+r.H >= 420 {
+			t.Fatalf("lost paused position at %s: %v", words[index], r)
+		}
+	}
+	paused.scrubbing = false
+	a.playback.Set(paused)
+	screen.Frame()
+	inView(4)
+	for _, position := range []float64{185.5, 3.1, 110.8} {
+		a.playTime.Set(position)
+		screen.Frame()
+	}
+	inView(110) // long silence after word110
+	screen.Resize(760, 420)
+	inView(110)
+	a.playTime.Set(0)
+	screen.Frame()
+	inView(0)
+	if a.reviewTextScroll.Y() != 0 {
+		t.Fatal("rewinding before the first word left the reader near the end")
+	}
+}
+
+func TestFollowTranscriptWaitsForSelection(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	part := pack.ListeningPart{PartNumber: 1}
+	var timings []pack.AlignedLineTiming
+	for i := range 20 {
+		start := float64(i)
+		part.Transcript = append(part.Transcript, pack.TranscriptLine{Text: fmt.Sprintf("Line%d of twenty.", i)})
+		timings = append(timings, pack.AlignedLineTiming{
+			Start: start, End: start + 1, Words: []pack.WordTiming{{start, start + 0.3}, {start + 0.3, start + 0.6}, {start + 0.6, start + 1}},
+		})
+	}
+	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{part}}}
+	a.ActiveTimings = pack.TestTimings{"1": timings}
+	a.playback.Set(playbackState{part: 1, playing: true, duration: 20 * time.Second, speed: 1})
+	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 980, 420)
+	first, ok := screen.Find("Line0")
+	last, found := screen.Find("twenty.")
+	if !ok || !found {
+		t.Fatal("missing first line")
+	}
+	end := ui.Point{X: last.X + last.W - 1, Y: last.Center().Y}
+	screen.PressButton(ui.Point{X: first.X + 1, Y: first.Center().Y}, 0, 1)
+	screen.MoveTo(end)
+	a.playTime.Set(11.5)
+	screen.Frame()
+	screen.Advance(250 * time.Millisecond)
+	if a.reviewTextScroll.Y() != 0 {
+		t.Fatal("follow interrupted a selection")
+	}
+	screen.ReleaseButton(end, 0)
+	screen.Command("copy")
+	if got := screen.Clipboard(); got != part.Transcript[0].Text {
+		t.Fatalf("selection changed with playback: %q", got)
+	}
+	screen.Advance(250 * time.Millisecond)
+	if a.reviewTextScroll.Y() == 0 {
+		t.Fatal("follow did not resume after selecting text")
+	}
+	// When paused, reading and copying elsewhere should leave the page
+	// alone until playback resumes or the listener seeks again.
+	a.playback.Set(playbackState{part: 1, duration: 20 * time.Second, speed: 1})
+	screen.Frame()
+	a.reviewTextScroll.ScrollTo(0, 0)
+	screen.Frame()
+	screen.Drag(first.Center(), end)
+	screen.Advance(250 * time.Millisecond)
+	if a.reviewTextScroll.Y() != 0 {
+		t.Fatal("copying while paused pulled the page back to the audio")
+	}
+	a.playback.Set(playbackState{part: 1, playing: true, duration: 20 * time.Second, speed: 1})
+	screen.Frame()
+	screen.Advance(250 * time.Millisecond)
+	if a.reviewTextScroll.Y() == 0 {
+		t.Fatal("resuming playback did not reveal the same word")
 	}
 }
 
@@ -241,6 +547,7 @@ func checkHighlightFrames(t *testing.T, rows []pack.AlignedLineTiming) {
 	t.Helper()
 	const fps = 30
 	for _, speed := range []float64{0.85, 1, 1.15, 1.25} {
+		clock := playbackState{playing: true, speed: speed}
 		step := speed / fps
 		for li, row := range rows {
 			for wi, interval := range row.Words {
@@ -248,7 +555,8 @@ func checkHighlightFrames(t *testing.T, rows []pack.AlignedLineTiming) {
 				limit := start + maxWordDelay*speed + step
 				for frame := math.Ceil(start / step); ; frame++ {
 					position := frame * step
-					line, word := transcriptHighlight(rows, position, speed)
+					cursor := clock.transcriptAt(rows, position)
+					line, word := cursor.line, cursor.highlightedWord()
 					if line == li && word == wi {
 						break
 					}
@@ -370,7 +678,7 @@ func TestListeningPacks(t *testing.T) {
 				checkHighlightFrames(t, rows)
 				checkDecodedAudio(t, dec, full)
 				last := part.PartNumber * 10
-				anchors, _, _, badges := locateListeningQuestions(part.Transcript, details, last-9, last, 0)
+				anchors, _, _, badges := locateListeningQuestions(part.Transcript, details, last-9, last)
 				samples := make([]float32, 2048*dec.Channels())
 				for _, group := range part.Groups {
 					for _, q := range group.Questions {

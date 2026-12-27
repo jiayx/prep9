@@ -102,8 +102,7 @@ func (a *App) viewAudioScrubSlider(key string, width float32, timeFg, durFg s.Co
 		}
 		slider.OnPress(a.scrub).OnChange(func() {
 			if !a.Scrubbing {
-				a.Audio.Seek(time.Duration(a.playTime.Peek() * float64(time.Second)))
-				a.syncPlayback()
+				a.seekTo(time.Duration(a.playTime.Peek()*float64(time.Second)), false)
 			}
 		})
 	})
@@ -113,7 +112,9 @@ func (a *App) viewAudioScrubSlider(key string, width float32, timeFg, durFg s.Co
 func (a *App) viewSpeedButton(key string) {
 	// Mouse clicks on the transport keep Space bound to playback or to
 	// the active answer field. The controls still accept keyboard focus.
-	ui.Button(func() string { return fmt.Sprintf("%gx", a.playback.Get().speed) }).Key(key).KeepFocus().Style(s.Width(54)).OnClick(func() {
+	btn := ui.Button(func() string { return fmt.Sprintf("%gx", a.playback.Get().speed) }).Key(key).KeepFocus()
+	// Leave space for the full 0.85x label inside the fixed-width button.
+	btn.Style(s.Width(54), s.Padding(6, 5), s.TextAlign(s.Center)).OnClick(func() {
 		speed := a.Audio.Speed()
 		switch {
 		case speed < .95:
@@ -133,24 +134,18 @@ func (a *App) viewSpeedButton(key string) {
 // viewKeywordsToggle renders the shared Review answer-keyword highlight pill toggle.
 func (a *App) viewKeywordsToggle(key string) {
 	wp := workspacePalette()
-	kwBg := wp.ChipBg
-	kwFg := wp.ChipFg
-	kwBdr := wp.SubtleBdr
-	lbl := "Keywords: Off"
-	if a.HighlightKeywords {
-		kwBg = wp.AmberBg
-		kwFg = wp.AmberFg
-		kwBdr = wp.AmberBdr
-		lbl = "Keywords: On"
-	}
-	btn := ui.Box().Key(key).Style(s.Padding(4, 10), s.Radius(999), s.Background(kwBg), s.BorderWidth(1), s.BorderColor(kwBdr), s.Cursor(s.CursorPointer))
+	on := a.HighlightKeywords
+	btn := ui.Box().Key(key).Style(s.Padding(4, 10), s.Radius(999), s.Background(wp.ChipBg), s.BorderWidth(1), s.BorderColor(wp.SubtleBdr), s.Cursor(s.CursorPointer),
+		s.When(on, s.Background(wp.AmberBg), s.BorderColor(wp.AmberBdr)))
 	btn.Children(func() {
-		ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(kwFg))
+		ui.Text(func() string {
+			if on.Get() {
+				return "Keywords: On"
+			}
+			return "Keywords: Off"
+		}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(wp.ChipFg), s.When(on, s.TextColor(wp.AmberFg)))
 	})
-	btn.OnClick(func() {
-		a.HighlightKeywords = !a.HighlightKeywords
-		a.page.Notify()
-	})
+	btn.OnClick(func() { on.Set(!on.Peek()) })
 }
 
 // viewToastOverlay renders a native floating bottom-right toast notification that auto-dismisses

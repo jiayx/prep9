@@ -101,27 +101,26 @@ type App struct {
 	ReviewSplitPct *ui.Signal[float32]
 	Scrubbing      bool
 
-	ScrubWasPlaying         bool
-	NotesOpen               bool
-	LightboxImageURL        string
-	FocusedNoteID           string
-	OptionsOpen             bool
-	OptionsSub              string // "root" | "contrast" | "size"
-	HideScreen              bool
-	ConfirmSubmit           bool
-	ResultsTab              string // "listening" | "reading" | "writing"
-	ReviewPart              int
-	ReviewReadingPart       int
-	HighlightKeywords       bool
-	ShowInstructions        *ui.Signal[bool]
-	ShowExamples            *ui.Signal[bool]
-	FollowTranscript        *ui.Signal[bool]
-	ReviewWrongOnly         bool
-	ReviewFocusQ            int
-	ReviewScrollPassageQ    int
-	ReviewScrollTranscriptQ int
-	ReviewScrollCardQ       int
-	AnnUI                   AnnotationUI
+	ScrubWasPlaying      bool
+	NotesOpen            bool
+	LightboxImageURL     string
+	FocusedNoteID        string
+	OptionsOpen          bool
+	OptionsSub           string // "root" | "contrast" | "size"
+	HideScreen           bool
+	ConfirmSubmit        bool
+	ResultsTab           string // "listening" | "reading" | "writing"
+	ReviewPart           int
+	ReviewReadingPart    int
+	HighlightKeywords    *ui.Signal[bool]
+	ShowInstructions     *ui.Signal[bool]
+	ShowExamples         *ui.Signal[bool]
+	FollowTranscript     *ui.Signal[bool]
+	ReviewWrongOnly      bool
+	ReviewFocusQ         *ui.Signal[int]
+	ReviewScrollPassageQ int
+	ReviewScrollCardQ    int
+	AnnUI                AnnotationUI
 
 	ReadingLeftScroll  *ui.ScrollState
 	ReadingRightScroll *ui.ScrollState
@@ -182,7 +181,8 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		ResultsTab:         "listening",
 		ReviewPart:         1,
 		ReviewReadingPart:  1,
-		HighlightKeywords:  true,
+		HighlightKeywords:  ui.NewSignal(true),
+		ReviewFocusQ:       ui.NewSignal(0),
 		ShowInstructions:   ui.NewSignal(true),
 		ShowExamples:       ui.NewSignal(true),
 		FollowTranscript:   ui.NewSignal(true),
@@ -459,9 +459,8 @@ func (a *App) OpenResults(packID, tab string) {
 	a.Scrubbing, a.ScrubWasPlaying = false, false
 	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
-	a.ReviewFocusQ = 0
+	a.ReviewFocusQ.Set(0)
 	a.ReviewScrollPassageQ = 0
-	a.ReviewScrollTranscriptQ = 0
 	a.ReviewScrollCardQ = 0
 	a.ReviewWrongOnly = false
 	a.State.GetOrCreateAttempt(t.ID)

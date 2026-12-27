@@ -86,7 +86,10 @@ func (a *AudioPlayer) Close() {
 func (a *AudioPlayer) closeLocked() {
 	if !a.el.IsUndefined() && !a.el.IsNull() {
 		a.el.Call("pause")
-		a.el.Set("src", "")
+		// An empty src starts a new, invalid media request. Detach the
+		// source and release its decoder before revoking the blob URL.
+		a.el.Call("removeAttribute", "src")
+		a.el.Call("load")
 		a.el = js.Undefined()
 	}
 	if a.blobURL != "" {
