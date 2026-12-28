@@ -95,37 +95,6 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 	return out, nil
 }
 
-// LoadTest reads test.json for an installed pack ID.
-func (m *Manager) LoadTest(packID string) (*IeltsTest, error) {
-	path := filepath.Join(m.RootDir, sanitizeID(packID), "test.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var t IeltsTest
-	if err := json.Unmarshal(raw, &t); err != nil {
-		return nil, err
-	}
-	return &t, nil
-}
-
-// LoadTimings reads optional timings.json for an installed pack ID.
-func (m *Manager) LoadTimings(packID string) (TestTimings, error) {
-	path := filepath.Join(m.RootDir, sanitizeID(packID), "timings.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var tm TestTimings
-	if err := json.Unmarshal(raw, &tm); err != nil {
-		return nil, err
-	}
-	return tm, nil
-}
-
 // ResolveAsset returns the safe absolute path of a pack-relative asset (e.g. "audio/p1.mp3").
 func (m *Manager) ResolveAsset(packID, relPath string) string {
 	clean := cleanAssetRelPath(relPath)
@@ -260,14 +229,7 @@ func (m *Manager) DownloadAndInstall(
 	return m.InstallZip(tmpPath)
 }
 
-// InstallZip validates and extracts a local .zip/.ielts pack archive into RootDir.
-func (m *Manager) InstallZip(zipPath string) (*InstalledPack, error) {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return nil, fmt.Errorf("open zip: %w", err)
-	}
-	defer zr.Close()
-
+func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 	var manifest *Manifest
 	hasTest := false
 	for _, f := range zr.File {
@@ -357,24 +319,6 @@ func (m *Manager) InstallZip(zipPath string) (*InstalledPack, error) {
 		Dir:        finalDir,
 		SizeOnDisk: dirSize(finalDir),
 	}, nil
-}
-
-// InstallZipBytes writes raw bytes to a temp file and installs via InstallZip.
-func (m *Manager) InstallZipBytes(data []byte) (*InstalledPack, error) {
-	tmpFile, err := os.CreateTemp("", "ielts-pack-bytes-*.zip")
-	if err != nil {
-		return nil, err
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		return nil, err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return nil, err
-	}
-	return m.InstallZip(tmpPath)
 }
 
 func dirSize(dir string) int64 {

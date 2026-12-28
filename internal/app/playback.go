@@ -114,10 +114,9 @@ func (a *App) playFrom(seconds float64) {
 }
 
 func (a *App) seekTo(target time.Duration, startPlayback bool) {
+	a.Audio.Seek(target)
 	if startPlayback {
-		a.Audio.SeekAndPlay(target)
-	} else {
-		a.Audio.Seek(target)
+		a.Audio.Play()
 	}
 	a.samplePlayback(true)
 }

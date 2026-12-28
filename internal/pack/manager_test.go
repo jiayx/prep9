@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,12 +46,14 @@ func createSampleZip(t *testing.T, dir, id string) (string, string) {
 		Book:       "Sample Book",
 		TestNumber: 1,
 		Title:      "Sample Test 1",
-		Listening:  ListeningSection{DurationMinutes: 30},
-		Reading:    ReadingSection{DurationMinutes: 60},
-		Writing:    WritingSection{DurationMinutes: 60},
+		Listening: ListeningSection{DurationMinutes: 30, Parts: []ListeningPart{{
+			PartNumber: 1, Transcript: []TranscriptLine{{Text: "Hello."}},
+		}}},
+		Reading: ReadingSection{DurationMinutes: 60},
+		Writing: WritingSection{DurationMinutes: 60},
 	})
-	writeJSON("timings.json", TestTimings{
-		"1": {{Start: 1.0, End: 2.0, Words: []WordTiming{{1.0, 2.0}}}},
+	writeJSON("timings.json", map[int][]AlignedLineTiming{
+		1: {{Start: 1.0, End: 2.0, Words: []WordTiming{{1.0, 2.0}}}},
 	})
 
 	if err := zw.Close(); err != nil {
@@ -126,9 +129,8 @@ func TestInstallLoadAndCatalog(t *testing.T) {
 		t.Fatalf("LoadTest failed: %+v err=%v", testObj, err)
 	}
 
-	timings, err := mgr.LoadTimings("sample-t1")
-	if err != nil || len(timings["1"]) != 1 {
-		t.Fatalf("LoadTimings failed: %+v err=%v", timings, err)
+	if rows := testObj.Listening.Parts[0].Timings; len(rows) != 1 || rows[0].Words[0] != (WordTiming{1, 2}) {
+		t.Fatalf("wrong timings attached to part 1: %+v", rows)
 	}
 
 	if err := mgr.RemovePack("sample-t1"); err != nil {
@@ -137,5 +139,38 @@ func TestInstallLoadAndCatalog(t *testing.T) {
 	listAfter, _ := mgr.ListInstalled()
 	if len(listAfter) != 0 {
 		t.Fatalf("expected 0 packs after remove, got %d", len(listAfter))
+	}
+}
+
+func TestLoadTestWordTimings(t *testing.T) {
+	m := &Manager{RootDir: t.TempDir()}
+	dir := filepath.Join(m.RootDir, "demo")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("test.json", `{"listening":{"parts":[{"partNumber":3,"transcript":[{"text":"One two"},{"text":"Three"}]}]}}`)
+	test, err := m.LoadTest("demo")
+	if err != nil || test.Listening.Parts[0].Timings != nil {
+		t.Fatalf("untimed transcript: test=%v err=%v", test, err)
+	}
+	for name, rows := range map[string]string{
+		"missing row":  `[]`,
+		"line only":    `[{"s":1,"e":2},{"s":3,"e":4}]`,
+		"missing word": `[{"s":1,"e":2,"w":[[1,2]]},{"s":3,"e":4,"w":[[3,4]]}]`,
+		"zero length":  `[{"s":1,"e":2,"w":[[1,1],[1,2]]},{"s":3,"e":4,"w":[[3,4]]}]`,
+		"overlap":      `[{"s":1,"e":2,"w":[[1,1.6],[1.5,2]]},{"s":3,"e":4,"w":[[3,4]]}]`,
+		"wrong bounds": `[{"s":1,"e":3,"w":[[1,1.5],[1.5,2]]},{"s":3,"e":4,"w":[[3,4]]}]`,
+		"out of order": `[{"s":1,"e":2,"w":[[1,1.5],[1.5,2]]},{"s":1,"e":4,"w":[[1,4]]}]`,
+	} {
+		write("timings.json", `{"3":`+rows+`}`)
+		if _, err := m.LoadTest("demo"); err == nil || !strings.Contains(err.Error(), "timings.json part 3") {
+			t.Errorf("%s: expected a timing error for part 3, got %v", name, err)
+		}
 	}
 }

@@ -13,7 +13,7 @@ const runtime = html.match(/src="(wasm_exec\.js\?v=[a-f0-9]+)"/)[1];
 
 function fixture(launcher = html) {
   const events = {};
-  const previous = 'prep9-pwa-0.1.3-prep9.old';
+  const previous = 'prep9-pwa-previous';
   const names = new Set([previous, 'another-site']);
   const files = new Map();
   const urlOf = key => key.url || key;
@@ -73,8 +73,10 @@ function fixture(launcher = html) {
 }
 
 test('the launcher declares mobile support and checks for worker updates', () => {
+  assert.match(html, /rel="manifest" href="manifest.webmanifest"/);
+  assert.equal(JSON.parse(read('manifest.webmanifest')).display, 'standalone');
   assert.match(html, /name="mobile-web-app-capable" content="yes"/);
-  assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.doesNotMatch(html, /apple-mobile-web-app-|apple-touch-icon/);
   assert.match(html, /register\('\.\/sw\.js', \{ updateViaCache: 'none' \}\)/);
 });
 

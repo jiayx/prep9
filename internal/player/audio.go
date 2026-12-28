@@ -4,7 +4,6 @@ package player
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -16,12 +15,11 @@ import (
 
 // AudioPlayer wraps mygo/audio.Player with safe track switching, speed, volume, and seek.
 type AudioPlayer struct {
-	mu      sync.Mutex
-	path    string
-	p       *audio.Player
-	volume  float64
-	speed   float64
-	lastErr string
+	mu     sync.Mutex
+	path   string
+	p      *audio.Player
+	volume float64
+	speed  float64
 }
 
 func New() *AudioPlayer {
@@ -42,7 +40,6 @@ func (a *AudioPlayer) Load(filePath string) error {
 
 	f, err := os.Open(filePath)
 	if err != nil {
-		a.lastErr = fmt.Sprintf("audio not found: %v", err)
 		return err
 	}
 	if err := a.openLocked(filePath, f); err != nil {
@@ -68,13 +65,11 @@ func (a *AudioPlayer) LoadBytes(key string, data []byte) error {
 func (a *AudioPlayer) openLocked(key string, r io.ReadSeeker) error {
 	p, err := audio.OpenStream(r)
 	if err != nil {
-		a.lastErr = fmt.Sprintf("decode audio failed: %v", err)
 		return err
 	}
 	p.SetPreservesPitch(true).SetVolume(a.volume).SetSpeed(a.speed)
 	a.p = p
 	a.path = key
-	a.lastErr = ""
 	return nil
 }
 
@@ -174,25 +169,10 @@ func (a *AudioPlayer) Seek(d time.Duration) {
 	a.p.Seek(clampPosition(d, a.p.Duration()))
 }
 
-func (a *AudioPlayer) SeekAndPlay(d time.Duration) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.p == nil {
-		return
-	}
-	a.p.Seek(clampPosition(d, a.p.Duration()))
-	a.p.Play()
-}
-
 func (a *AudioPlayer) SetVolume(v float64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if v < 0 {
-		v = 0
-	}
-	if v > 1 {
-		v = 1
-	}
+	v = max(0, min(1, v))
 	a.volume = v
 	if a.p != nil {
 		a.p.SetVolume(v)
@@ -218,17 +198,6 @@ func (a *AudioPlayer) Speed() float64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.speed
-}
-
-func (a *AudioPlayer) Error() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.p != nil {
-		if err := a.p.Err(); err != nil {
-			return err.Error()
-		}
-	}
-	return a.lastErr
 }
 
 // ProbeDuration inspects an audio file's duration without starting playback.

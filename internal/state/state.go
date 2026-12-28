@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -122,7 +123,11 @@ func (s *AppState) ExportBytes() ([]byte, error) {
 	return json.MarshalIndent(s, "", "  ")
 }
 
-func (s *AppState) ImportBytes(raw []byte) error {
+func (s *AppState) ImportFrom(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
 	var incoming AppState
 	if err := json.Unmarshal(raw, &incoming); err != nil {
 		return err

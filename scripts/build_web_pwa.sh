@@ -15,11 +15,6 @@ echo "==> Building ${NAME} ${VERSION} for Web (WASM + Offline PWA)..."
 go tool mygo build -platform web
 
 WEB_DIR="$ROOT_DIR/build/web"
-WASM_FILE="$(cd "$WEB_DIR" && ls ${SLUG}.*.wasm | head -n 1)"
-if [ -z "$WASM_FILE" ]; then
-  echo "error: wasm binary not found in $WEB_DIR" >&2
-  exit 1
-fi
 
 # 1. Write Web App Manifest (for iPadOS Safari / Chrome / Edge "Add to Home Screen").
 cat > "$WEB_DIR/manifest.webmanifest" << EOF
@@ -44,24 +39,21 @@ cat > "$WEB_DIR/manifest.webmanifest" << EOF
 EOF
 
 # 2. Keep the launcher, Go runtime and offline shell on the same build.
-python3 - "$WEB_DIR" "$SLUG" "$VERSION" "$WASM_FILE" <<'PYEOF'
+python3 - "$WEB_DIR" "$SLUG" "$VERSION" <<'PYEOF'
 import hashlib
 import json
 import sys
 from pathlib import Path
 
 web = Path(sys.argv[1])
-slug, version, wasm = sys.argv[2:]
+slug, version = sys.argv[2:]
+wasm, = (p.name for p in web.glob(f"{slug}.*.wasm"))
 html = (web / "index.html").read_text(encoding="utf-8")
 runtime = "wasm_exec.js?v=" + hashlib.sha256((web / "wasm_exec.js").read_bytes()).hexdigest()[:12]
 html = html.replace('src="wasm_exec.js"', f'src="{runtime}"')
 
 pwa_head = """    <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="icon.png" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Prep9" />
     <meta name="theme-color" content="#b91c1c" />
   </head>"""
 
@@ -74,13 +66,10 @@ sw_script = """    <script>
     </script>
   </body>"""
 
-if 'rel="manifest"' not in html:
-    html = html.replace("  </head>", pwa_head, 1)
-if "serviceWorker" not in html:
-    html = html.replace("  </body>", sw_script, 1)
+html = html.replace("  </head>", pwa_head, 1).replace("  </body>", sw_script, 1)
 
-if wasm not in html or runtime not in html:
-    raise SystemExit("Prep9 launcher does not reference its compiled WASM and Go runtime")
+if not all(part in html for part in (wasm, runtime, pwa_head, sw_script)):
+    raise SystemExit("Prep9 launcher is missing a required build asset or PWA tag")
 (web / "index.html").write_text(html, encoding="utf-8")
 
 # Even an HTML-only change must produce a new worker and offline snapshot.

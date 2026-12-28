@@ -15,14 +15,6 @@ func (s *AppState) Close() error {
 	return nil
 }
 
-func (s *AppState) ExportTo(_ string) error {
-	return nil
-}
-
-func (s *AppState) ImportFrom(_ string) error {
-	return nil
-}
-
 func DefaultPath() (string, error) {
 	return "browser://localStorage/" + webStateStorageKey, nil
 }

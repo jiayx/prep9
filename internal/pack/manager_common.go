@@ -1,14 +1,86 @@
 package pack
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+// InstallZip opens a local file or a MyGo browser file from the picker or a drop.
+func (m *Manager) InstallZip(path string) (*InstalledPack, error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("open zip: %w", err)
+	}
+	defer zr.Close()
+	return m.installZip(&zr.Reader)
+}
+
+// LoadTest attaches the optional word timings once, before any view can use them.
+func (m *Manager) LoadTest(packID string) (*IeltsTest, error) {
+	raw, err := m.ReadAssetBytes(packID, "test.json")
+	if err != nil {
+		return nil, err
+	}
+	var t IeltsTest
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return nil, fmt.Errorf("test.json: %w", err)
+	}
+	if len(t.Listening.Parts) == 0 {
+		return &t, nil
+	}
+	raw, err = m.ReadAssetBytes(packID, "timings.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return &t, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var timings map[int][]AlignedLineTiming
+	if err := json.Unmarshal(raw, &timings); err != nil {
+		return nil, fmt.Errorf("timings.json: %w", err)
+	}
+	for i := range t.Listening.Parts {
+		part := &t.Listening.Parts[i]
+		part.Timings = timings[part.PartNumber]
+		if err := part.validateTimings(); err != nil {
+			return nil, fmt.Errorf("timings.json part %d: %w", part.PartNumber, err)
+		}
+	}
+	return &t, nil
+}
+
+func (p *ListeningPart) validateTimings() error {
+	if len(p.Transcript) == 0 || len(p.Transcript) != len(p.Timings) {
+		return fmt.Errorf("%d transcript lines, %d timing rows", len(p.Transcript), len(p.Timings))
+	}
+	var previousEnd float64
+	for i, row := range p.Timings {
+		n := len(strings.Fields(p.Transcript[i].Text))
+		if n == 0 || n != len(row.Words) {
+			return fmt.Errorf("line %d has %d words and %d intervals", i+1, n, len(row.Words))
+		}
+		if row.Start != row.Words[0][0] || row.End != row.Words[n-1][1] {
+			return fmt.Errorf("line %d bounds differ from its word timings", i+1)
+		}
+		for j, interval := range row.Words {
+			start, end := interval[0], interval[1]
+			if !(previousEnd <= start && start < end) {
+				return fmt.Errorf("line %d word %d has interval %v after %.3fs", i+1, j+1, interval, previousEnd)
+			}
+			previousEnd = end
+		}
+	}
+	return nil
+}
 
 func collectTestQuestionNums(testRaw []byte) (map[int]bool, map[int]bool) {
 	var test IeltsTest

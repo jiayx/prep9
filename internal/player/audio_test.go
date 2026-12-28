@@ -53,8 +53,8 @@ func TestPausedSeeksUsePlayableTime(t *testing.T) {
 		} {
 			p.Seek(target)
 			want := max(0, min(duration, target))
-			if got := p.Position(); got != want || p.Playing() || p.Error() != "" {
-				t.Fatalf("paused seek to %v returned %v (want %v), playing=%v, error=%q", target, got, want, p.Playing(), p.Error())
+			if got := p.Position(); got != want || p.Playing() || p.p.Err() != nil {
+				t.Fatalf("paused seek to %v returned %v (want %v), playing=%v, error=%v", target, got, want, p.Playing(), p.p.Err())
 			}
 		}
 	}

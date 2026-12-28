@@ -35,7 +35,7 @@ func TestTranscriptHighlightPauses(t *testing.T) {
 	rows := []pack.AlignedLineTiming{
 		{Start: 1, End: 2.7, Words: []pack.WordTiming{{1, 1.2}, {1.35, 1.6}, {2.3, 2.7}}},
 		{Start: 2.8, End: 3, Words: []pack.WordTiming{{2.8, 3}}},
-		{Start: 7, End: 9},
+		{Start: 7, End: 9, Words: []pack.WordTiming{{7, 7.4}, {8.6, 9}}},
 	}
 	for _, tc := range []struct {
 		position   float64
@@ -52,7 +52,9 @@ func TestTranscriptHighlightPauses(t *testing.T) {
 		{2.799, 0, 2}, // short pause across speakers
 		{2.8, 1, 0},
 		{3.241, 1, -1},
-		{7.2, 2, -1}, // line timings only
+		{7.2, 2, 0},
+		{8.2, 2, -1},
+		{8.6, 2, 1},
 		{9.3, 2, -1},
 		{1.4, 0, 1}, // seek back
 	} {
@@ -99,7 +101,7 @@ func TestTranscriptSeekSkipsPreviousHold(t *testing.T) {
 func TestTranscriptHighlightShortWords(t *testing.T) {
 	rows := []pack.AlignedLineTiming{
 		{Start: 0.8, End: 1.02, Words: []pack.WordTiming{{0.8, 1}, {1, 1.02}}},
-		{Start: 1.02, End: 2, Words: []pack.WordTiming{{1.02, 1.3}, {1.3, 1.3}, {1.3, 2}}},
+		{Start: 1.02, End: 2, Words: []pack.WordTiming{{1.02, 1.3}, {1.3, 1.301}, {1.301, 2}}},
 	}
 	for _, speed := range []float64{0.85, 1, 1.15, 1.25} {
 		clock := playbackState{playing: true, speed: speed}

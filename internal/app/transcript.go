@@ -36,12 +36,6 @@ scan:
 		if row.Start > position {
 			break
 		}
-		if len(row.Words) == 0 {
-			line, word = li, -1
-			clearAt = row.End + pauseHold*speed
-			next = 0
-			continue
-		}
 		for wi, interval := range row.Words {
 			start, end := interval[0], interval[1]
 			// Short words need time on screen in continuous speech. Never

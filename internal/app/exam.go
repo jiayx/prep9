@@ -204,16 +204,7 @@ func (a *App) viewExamHeader(pal ExamPalette, att *state.Attempt) {
 }
 
 func (a *App) viewListeningBody(pal ExamPalette, fs float32, att *state.Attempt) {
-	var part *pack.ListeningPart
-	for i := range a.ActiveTest.Listening.Parts {
-		if a.ActiveTest.Listening.Parts[i].PartNumber == a.ActivePart {
-			part = &a.ActiveTest.Listening.Parts[i]
-			break
-		}
-	}
-	if part == nil && len(a.ActiveTest.Listening.Parts) > 0 {
-		part = &a.ActiveTest.Listening.Parts[0]
-	}
+	part := a.ActiveTest.Listening.Part(a.ActivePart)
 	if part == nil {
 		return
 	}
@@ -234,10 +225,14 @@ func (a *App) viewListeningBody(pal ExamPalette, fs float32, att *state.Attempt)
 				// Previewing questions in another part keeps the current recording playing.
 				ui.Dynamic(func() {
 					playingPart := a.playback.Get().part
-					ui.Box().Style(style.Padding(2, 8), style.Radius(999), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border)).Children(func() {
-						ui.Textf("Audio: Part %d", playingPart).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
-					})
-					if playingPart != part.PartNumber {
+					if playingPart == 0 {
+						ui.Text("Audio unavailable").Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
+					} else {
+						ui.Box().Style(style.Padding(2, 8), style.Radius(999), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border)).Children(func() {
+							ui.Textf("Audio: Part %d", playingPart).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(pal.TextSecondary))
+						})
+					}
+					if playingPart != part.PartNumber && part.AudioURL != "" {
 						ui.Button(fmt.Sprintf("Play Part %d", part.PartNumber)).Key("l-sync-audio").OnClick(func() {
 							a.loadPartAudio(part.PartNumber)
 							if a.PlayingPart == part.PartNumber {
@@ -529,12 +524,8 @@ func (a *App) viewWritingBody(pal ExamPalette, fs float32, att *state.Attempt) {
 						for _, imgURL := range w1Imgs {
 							a.viewPackImage(pal, imgURL)
 						}
-						if len(t1.Visual.Tables) > 0 {
-							for _, tbl := range t1.Visual.Tables {
-								viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
-							}
-						} else if len(t1.Visual.Headers) > 0 || len(t1.Visual.Rows) > 0 {
-							viewVisualTable(pal, fs, t1.Visual.Title, t1.Visual.Headers, t1.Visual.Rows)
+						for _, tbl := range t1.Visual.Tables {
+							viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
 						}
 						if t1.Visual.Caption != "" {
 							ui.Text(t1.Visual.Caption).Style(style.FontSize(fs-2), style.TextColor(pal.TextMuted), style.Width(style.Fill))
@@ -709,10 +700,8 @@ func (a *App) viewQuestionGroup(
 				ui.Column().Style(style.Grow(1), style.MinWidth(280), style.Gap(10)).Children(renderQuestions)
 			})
 		} else {
-			if len(grpImgs) > 0 {
-				for _, imgURL := range grpImgs {
-					a.viewPackImage(pal, imgURL)
-				}
+			for _, imgURL := range grpImgs {
+				a.viewPackImage(pal, imgURL)
 			}
 			renderQuestions()
 		}
@@ -1046,23 +1035,8 @@ func (a *App) viewSingleQuestion(
 				})
 
 			case "match":
-				opts := q.Options
-				// Generic fallback if a pack omitted q.Options on a match question:
-				// infer from current passage paragraph labels (A..G) so options are never invisible.
-				if len(opts) == 0 && a.ActiveSection == "reading" && a.ActiveTest != nil {
-					for _, psg := range a.ActiveTest.Reading.Passages {
-						if psg.PartNumber == a.ActivePart {
-							for _, p := range psg.Paragraphs {
-								if lbl := strings.TrimSpace(p.Label); lbl != "" {
-									opts = append(opts, pack.QuestionOption{Value: lbl, Label: lbl})
-								}
-							}
-							break
-						}
-					}
-				}
 				ui.Row().Style(style.Width(style.Fill), style.Padding(2, 0, 0, 34), style.Wrap(true), style.Gap(6)).Children(func() {
-					for _, opt := range opts {
+					for _, opt := range q.Options {
 						optVal := opt.Value
 						selected := userVal == optVal
 						bg := pal.SurfaceAlt
@@ -1135,7 +1109,7 @@ func (a *App) viewSharedMultiGroup(
 		}
 	}
 
-	// Pick a clean shared question stem (ignore legacy polluted option-concatenation prompts or instruction duplicates)
+	// Display the shared stem once, skipping prompts repeated in the instructions.
 	stem := ""
 	normInstr := strings.ToLower(strings.TrimSpace(g.Instruction))
 	for _, q := range g.Questions {
@@ -1145,9 +1119,6 @@ func (a *App) viewSharedMultiGroup(
 			p = strings.TrimSpace(p[idx+2:])
 		}
 		if p == "" || strings.HasPrefix(p, "Question ") {
-			continue
-		}
-		if len(opts) >= 2 && strings.Contains(p, opts[0].Label) && strings.Contains(p, opts[1].Label) {
 			continue
 		}
 		if normInstr != "" && strings.Contains(normInstr, strings.ToLower(p)) {
@@ -1512,32 +1483,24 @@ func (a *App) viewConfirmSubmit(pal ExamPalette, att *state.Attempt) {
 				})
 				ui.PrimaryButton(nextLabel).Key("sub-ok").OnClick(func() {
 					a.ConfirmSubmit = false
-					a.page.Notify()
 					a.ExamPaused = false
-					a.Audio.Close()
-					a.syncPlayback()
 					a.saveAttempt(att)
 					a.RecordPracticeSubmission(a.ActiveSection)
 					if isFinal {
-						a.ResultsTab = a.ActiveSection
-						a.ReviewFocusQ.Set(0)
-						a.ReviewWrongOnly = false
-						a.ReviewReadingPart = 1
-						a.resetReviewScroll()
-						a.ReviewPart = 1
-						if a.ResultsTab == "listening" {
-							a.loadPartAudio(1)
-						}
-						a.Screen = ScreenResults
-					} else if a.ActiveSection == "listening" {
+						a.startReview(a.ActiveSection)
+						return
+					}
+					a.Audio.Close()
+					a.syncPlayback()
+					a.ActivePart = 1
+					if a.ActiveSection == "listening" {
 						a.ActiveSection = "reading"
-						a.ActivePart = 1
 						a.ActiveQuestion = 1
 					} else {
 						a.ActiveSection = "writing"
-						a.ActivePart = 1
 						a.NotesOpen = false
 					}
+					a.page.Notify()
 				})
 			})
 		})

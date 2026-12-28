@@ -59,7 +59,9 @@ cam11-t1.zip
     └── w1-chart.png
 ```
 
-All media paths inside `test.json` (`audioUrl`, `imageUrl`) are **pack-relative** (e.g. `"audio/p1.mp3"`, `"images/l2-map.png"`).
+All media paths inside `test.json` are **pack-relative** (e.g. `"audio/p1.mp3"`, `"images/l2-map.png"`). Set each listening part's `audioUrl` to its recording. Omitting it leaves the part without audio.
+
+Give each matching question its own `options` list. Put each labelled explanation section on a separate line. For Writing Task 1, use `visual.tables` for any number of tables, including a single table. Each item contains its own `title`, `headers` and `rows`.
 
 ### `manifest.json`
 ```json
@@ -83,7 +85,7 @@ Keep transcript rows in playback order. Set the optional `kind` on each row of s
 Both types of introductory material support word timing and can be hidden separately in review. The player skips them when locating question evidence. Hiding rows leaves the recording and original timing indices intact.
 
 ### `timings.json` (Optional, for Word-Synced Listening Review)
-Maps each listening part number (`"1"`–`"4"`) to an array matching `part.transcript` 1:1:
+Omit this file for a text-only transcript. When present, it must map each listening part number (`"1"`–`"4"`) to an array matching `part.transcript` one to one. Opening the test reports an error if any line lacks complete word timings.
 ```json
 {
   "1": [
@@ -139,4 +141,4 @@ When downloaded from a catalog or imported locally, `Prep9` extracts packs into 
 - **Windows**: `%AppData%\prep9\packs\<packId>\`
 - **Linux**: `~/.config/prep9/packs/<packId>/`
 
-User state (subscribed catalog URLs, exam attempts, saved annotations/notes, and display preferences) is persisted cleanly in `state.json` inside the same data directory.
+Desktop builds store user state in the SQLite database `prep9.db` beside the `packs` directory. The web app stores packs in IndexedDB and user state in localStorage. Both export and import JSON backups.

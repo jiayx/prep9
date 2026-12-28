@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 func TestParseExplanationSections(t *testing.T) {
-	// 1. Multiline structured explanation (new pack format)
+	// Structured explanations use one section per line.
 	multi := "（1）题目 31：In cities, the large amounts of horse manure led to ________.\n" +
 		"题目翻译：城市里，大量马粪在街道造成________。\n" +
 		"答案：H（unpleasant smells）\n" +
@@ -30,21 +32,55 @@ func TestParseExplanationSections(t *testing.T) {
 		}
 	}
 
-	// 2. Flattened single-line legacy explanation (old pack compatibility)
-	flat := "（1）题目 27：Why? 题目翻译：为什么？ 答案：A 定位：正文第1段，第2句 原文：Over three metres of snow fell. 译文：降雪超过三米。 解析：因此选 A。"
-	gotFlat := parseExplanationSections(flat)
-	if len(gotFlat) != 5 {
-		t.Fatalf("flattened expected 5 sections, got %d: %+v", len(gotFlat), gotFlat)
+	// A label inside prose is part of that sentence.
+	inline := "解析：选项中有 答案：A 的提示。"
+	if got := parseExplanationSections(inline); len(got) != 1 || got[0].Content != "选项中有 答案：A 的提示。" {
+		t.Fatalf("split an inline label: %+v", got)
 	}
-	if gotFlat[1].Kind != "locate" || gotFlat[1].Content != "正文第1段，第2句" {
-		t.Errorf("unexpected locate section: %+v", gotFlat[1])
+	emptyQuestion := "（1）题目 6：\n题目翻译：何时开门？\n答案：A"
+	if got := parseExplanationSections(emptyQuestion); len(got) != 1 || got[0].Kind != "prompt_trans" || got[0].Content != "何时开门？" {
+		t.Fatalf("empty question swallowed its translation: %+v", got)
 	}
 
-	// 3. Plain unstructured explanation fallback
 	plain := "The speaker mentions the library opens at 8:30 AM on weekdays."
 	gotPlain := parseExplanationSections(plain)
 	if len(gotPlain) != 1 || gotPlain[0].Kind != "plain" || gotPlain[0].Content != plain {
 		t.Fatalf("plain fallback failed: %+v", gotPlain)
+	}
+}
+
+func TestReadingEvidenceClicksAfterUnicode(t *testing.T) {
+	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
+	defer a.Audio.Close()
+	a.ActiveTest = &pack.IeltsTest{Reading: pack.ReadingSection{Passages: []pack.ReadingPassage{{
+		PartNumber: 1,
+		Paragraphs: []pack.Paragraph{{Text: "📚 Café near the station. The office opens at noon."}},
+		Groups:     []pack.QuestionGroup{{Questions: []pack.ExamQuestion{{Number: 1}, {Number: 2}}}},
+	}}}}
+	score := scoring.SectionScore{Details: []scoring.QuestionResult{
+		{Number: 1, Prompt: "First", Explanation: "原文：near the station"},
+		{Number: 2, Prompt: "Second", Explanation: "原文：opens at noon"},
+	}}
+	screen := ui.NewTester(func() {
+		ui.Current().SetTheme(appThemeFor(state.ThemeLight))
+		ui.Dynamic(func() {
+			a.page.Get()
+			a.viewResultsReading(score, true)
+		})
+	}, 1280, 780)
+	defer screen.Close()
+	screen.Frame()
+	for _, step := range []struct {
+		label    string
+		question int
+	}{{"opens at noon", 2}, {"near the station", 1}, {" Q2 ", 2}} {
+		if err := screen.Click(step.label); err != nil {
+			t.Fatal(err)
+		}
+		screen.Frame()
+		if got := a.ReviewFocusQ.Peek(); got != step.question {
+			t.Fatalf("clicking %q focused Q%d, want Q%d", step.label, got, step.question)
+		}
 	}
 }
 
@@ -88,15 +124,15 @@ func TestBuildReviewHighlightedSpans_EvidenceQuotes(t *testing.T) {
 	if len(m0) != 2 || len(q0) != 1 || q0[0] != 27 {
 		t.Fatalf("expected 2 matches for Q27 in para 0, got matches=%+v qNums=%v", m0, q0)
 	}
-	spans, hits := buildReviewHighlightedSpans(paras[0].Text, 15.5, s.Hex("#0f172a"), nil, m0, 27)
-	hasBadge := false
+	spans := buildReviewHighlightedSpans(paras[0].Text, 15.5, s.Hex("#0f172a"), nil, m0, 27, WorkspacePalette{})
+	var links []string
 	for _, sp := range spans {
-		if sp.Text == " Q27 " {
-			hasBadge = true
+		if sp.question == 27 {
+			links = append(links, sp.text)
 		}
 	}
-	if !hasBadge || len(hits) < 3 {
-		t.Fatalf("expected inline Q27 badge and >=3 hit ranges, hasBadge=%v hits=%d", hasBadge, len(hits))
+	if len(links) != 3 || links[0] != " Q27 " || !strings.HasPrefix(links[1], "over three") || !strings.HasPrefix(links[2], "cutting off") {
+		t.Fatalf("expected the badge and both quotes to link to Q27, got %q", links)
 	}
 
 	// Verify Tier 2 in Paragraph 1 (A Brief History of Tea format)

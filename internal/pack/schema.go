@@ -71,13 +71,23 @@ type ListeningSection struct {
 	Parts           []ListeningPart `json:"parts"`
 }
 
+func (s *ListeningSection) Part(number int) *ListeningPart {
+	for i := range s.Parts {
+		if s.Parts[i].PartNumber == number {
+			return &s.Parts[i]
+		}
+	}
+	return nil
+}
+
 type ListeningPart struct {
-	PartNumber int              `json:"partNumber"`
-	Title      string           `json:"title"`
-	Context    string           `json:"context"`
-	AudioURL   string           `json:"audioUrl,omitempty"` // pack-relative e.g. "audio/p1.mp3"
-	Transcript []TranscriptLine `json:"transcript"`
-	Groups     []QuestionGroup  `json:"groups"`
+	PartNumber int                 `json:"partNumber"`
+	Title      string              `json:"title"`
+	Context    string              `json:"context"`
+	AudioURL   string              `json:"audioUrl,omitempty"` // pack-relative e.g. "audio/p1.mp3"
+	Transcript []TranscriptLine    `json:"transcript"`
+	Timings    []AlignedLineTiming `json:"-"` // from timings.json, one row per transcript line
+	Groups     []QuestionGroup     `json:"groups"`
 }
 
 const (
@@ -196,8 +206,6 @@ type WritingVisual struct {
 	ImageURL  string        `json:"imageUrl,omitempty"`
 	ImageURLs []string      `json:"imageUrls,omitempty"`
 	Caption   string        `json:"caption,omitempty"`
-	Headers   []string      `json:"headers,omitempty"`
-	Rows      [][]string    `json:"rows,omitempty"`
 	Tables    []VisualTable `json:"tables,omitempty"`
 }
 
@@ -214,12 +222,9 @@ type WritingTask2 struct {
 // WordTiming is [startSec, endSec] in seconds.
 type WordTiming [2]float64
 
-// AlignedLineTiming holds Whisper word-level timestamps for one transcript line.
+// AlignedLineTiming holds word-level timestamps for one transcript line.
 type AlignedLineTiming struct {
 	Start float64      `json:"s"`
 	End   float64      `json:"e"`
 	Words []WordTiming `json:"w"`
 }
-
-// TestTimings maps partNumber ("1".."4") -> line timings matching transcript[] 1:1.
-type TestTimings map[string][]AlignedLineTiming

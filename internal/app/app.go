@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +87,6 @@ type App struct {
 
 	// Active Exam / Results state
 	ActiveTest     *pack.IeltsTest
-	ActiveTimings  pack.TestTimings
 	ActiveSection  string // "listening" | "reading" | "writing"
 	ExamMode       string // "full" | "single"
 	ActivePart     int
@@ -176,7 +174,6 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		SplitPct:           ui.NewSignal(float32(50)),
 		ReviewSplitPct:     ui.NewSignal(float32(60)),
 		ActivePart:         1,
-		PlayingPart:        1,
 		ActiveQuestion:     1,
 		OptionsSub:         "root",
 		ResultsTab:         "listening",
@@ -236,8 +233,8 @@ func (a *App) ImportLocalZip(zipPath string) {
 	a.ShowToast(fmt.Sprintf("Installed %s", p.Manifest.Title), false)
 }
 
-func (a *App) restoreBackup(err error) {
-	if err != nil {
+func (a *App) restoreBackup(path string) {
+	if err := a.State.ImportFrom(path); err != nil {
 		a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
 		return
 	}
@@ -360,13 +357,11 @@ func (a *App) OpenTest(packID, section, mode string) {
 		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
-	tm, _ := a.Packs.LoadTimings(packID)
 	a.ActiveTest = t
-	a.ActiveTimings = tm
 	a.ActiveSection = section
 	a.ExamMode = mode
 	a.ActivePart = 1
-	a.PlayingPart = 1
+	a.PlayingPart = 0
 	a.ActiveQuestion = 1
 	a.Scrubbing, a.ScrubWasPlaying = false, false
 	a.NotesOpen = false
@@ -381,8 +376,9 @@ func (a *App) OpenTest(packID, section, mode string) {
 	lSec, rSec, wSec := a.computeSectionDurations(t)
 	a.State.GetOrCreateAttemptWithDurations(t.ID, lSec, rSec, wSec)
 	a.Audio.Close()
-	if section == "listening" {
-		a.loadPartAudio(1)
+	if section == "listening" && len(t.Listening.Parts) > 0 {
+		a.ActivePart = t.Listening.Parts[0].PartNumber
+		a.loadPartAudio(a.ActivePart)
 	}
 	a.Screen = ScreenExam
 	a.syncPlayback()
@@ -390,36 +386,16 @@ func (a *App) OpenTest(packID, section, mode string) {
 }
 
 // computeSectionDurations returns initial section timers in seconds.
-// For Listening, it follows official IELTS on Computer (Inspera): actual Part 1-4 audio total + 2 minutes review time.
 func (a *App) computeSectionDurations(t *pack.IeltsTest) (listeningSec, readingSec, writingSec int) {
-	var totalAudio time.Duration
-	for _, p := range t.Listening.Parts {
-		rel := p.AudioURL
-		if rel == "" {
-			rel = fmt.Sprintf("audio/p%d.mp3", p.PartNumber)
+	seconds := func(value, defaultMinutes int) int {
+		if value <= 0 {
+			return defaultMinutes * 60
 		}
-		abs := a.Packs.ResolveAsset(t.ID, rel)
-		totalAudio += player.ProbeDuration(abs)
+		return value
 	}
-	if totalAudio > 0 {
-		listeningSec = int(math.Round(totalAudio.Seconds())) + 2*60
-	} else if t.Listening.DurationMinutes > 0 {
-		listeningSec = t.Listening.DurationMinutes * 60
-	} else {
-		listeningSec = 30 * 60
-	}
-
-	if t.Reading.DurationMinutes > 0 {
-		readingSec = t.Reading.DurationMinutes * 60
-	} else {
-		readingSec = 60 * 60
-	}
-
-	if t.Writing.DurationMinutes > 0 {
-		writingSec = t.Writing.DurationMinutes * 60
-	} else {
-		writingSec = 60 * 60
-	}
+	listeningSec = seconds(a.listeningSeconds(t), 30)
+	readingSec = seconds(t.Reading.DurationMinutes*60, 60)
+	writingSec = seconds(t.Writing.DurationMinutes*60, 60)
 	return listeningSec, readingSec, writingSec
 }
 
@@ -450,25 +426,29 @@ func (a *App) OpenResults(packID, tab string) {
 		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
-	tm, _ := a.Packs.LoadTimings(packID)
 	a.ActiveTest = t
-	a.ActiveTimings = tm
-	if tab == "listening" && len(t.Listening.Parts) == 0 && len(t.Reading.Passages) > 0 {
+	a.State.GetOrCreateAttempt(t.ID)
+	a.startReview(tab)
+}
+
+func (a *App) startReview(tab string) {
+	a.Scrubbing, a.ScrubWasPlaying = false, false
+	a.Audio.Close()
+	a.PlayingPart = 0
+	if parts := a.ActiveTest.Listening.Parts; len(parts) > 0 {
+		a.ReviewPart = parts[0].PartNumber
+		if tab == "listening" {
+			a.loadPartAudio(a.ReviewPart)
+		}
+	} else if tab == "listening" {
 		tab = "reading"
 	}
 	a.ResultsTab = tab
-	a.Scrubbing, a.ScrubWasPlaying = false, false
-	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
 	a.ReviewFocusQ.Set(0)
 	a.ReviewScrollPassageQ = 0
 	a.ReviewScrollCardQ = 0
 	a.ReviewWrongOnly = false
-	a.State.GetOrCreateAttempt(t.ID)
-	a.Audio.Close()
-	if tab == "listening" && len(t.Listening.Parts) > 0 {
-		a.loadPartAudio(1)
-	}
 	a.Screen = ScreenResults
 	a.resetReviewScroll()
 	a.syncPlayback()
@@ -478,34 +458,22 @@ func (a *App) OpenResults(packID, tab string) {
 func (a *App) loadPartAudio(partNum int) {
 	defer a.syncPlayback()
 	a.Scrubbing, a.ScrubWasPlaying = false, false
+	a.PlayingPart = 0
 	if a.ActiveTest == nil {
+		a.Audio.Close()
 		return
 	}
-	rel := fmt.Sprintf("audio/p%d.mp3", partNum)
-	for _, p := range a.ActiveTest.Listening.Parts {
-		if p.PartNumber == partNum && p.AudioURL != "" {
-			rel = p.AudioURL
-			break
-		}
-	}
-	abs := a.Packs.ResolveAsset(a.ActiveTest.ID, rel)
-	if runtime.GOOS == "js" {
-		raw, err := a.Packs.ReadAssetBytes(a.ActiveTest.ID, rel)
-		if err != nil {
-			a.Audio.Close()
-			a.ShowToast(fmt.Sprintf("Could not open Part %d audio: %v", partNum, err), true)
-			return
-		}
-		if err := a.Audio.LoadBytes(abs, raw); err == nil {
-			a.PlayingPart = partNum
-		}
+	part := a.ActiveTest.Listening.Part(partNum)
+	if part == nil || part.AudioURL == "" {
+		a.Audio.Close()
 		return
 	}
-	if err := a.Audio.Load(abs); err == nil {
-		a.PlayingPart = partNum
-	} else {
+	if err := a.loadAudioAsset(a.ActiveTest.ID, part.AudioURL); err != nil {
+		a.Audio.Close()
 		a.ShowToast(fmt.Sprintf("Could not open Part %d audio: %v", partNum, err), true)
+		return
 	}
+	a.PlayingPart = partNum
 }
 
 func (a *App) loadPackImage(packID, relPath string) ui.ImageSource {

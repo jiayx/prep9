@@ -1,3 +1,5 @@
+//go:build !js
+
 package state
 
 import (
@@ -64,6 +66,16 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		t.Fatalf("re-Load failed: %v", err)
 	}
 	defer st2.Close()
+
+	backup := filepath.Join(t.TempDir(), "backup.json")
+	if err := st2.ExportTo(backup); err != nil {
+		t.Fatal(err)
+	}
+	st2.CandidateID = "temporary"
+	st2.Attempts = nil
+	if err := st2.ImportFrom(backup); err != nil {
+		t.Fatal(err)
+	}
 
 	if st2.CandidateID != "IELTS-888888" || st2.Settings.Theme != ThemeDark {
 		t.Fatalf("SQLite settings mismatch: %+v", st2)

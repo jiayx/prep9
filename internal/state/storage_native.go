@@ -35,14 +35,6 @@ func (s *AppState) ExportTo(destPath string) error {
 	return os.WriteFile(destPath, raw, 0o644)
 }
 
-func (s *AppState) ImportFrom(srcPath string) error {
-	raw, err := os.ReadFile(srcPath)
-	if err != nil {
-		return err
-	}
-	return s.ImportBytes(raw)
-}
-
 func DefaultPath() (string, error) {
 	var dir string
 	if runtime.GOOS == "ios" {

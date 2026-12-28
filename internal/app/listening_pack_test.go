@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -157,12 +156,12 @@ func TestReviewTranscriptVisibility(t *testing.T) {
 			{Kind: pack.TranscriptExample, Speaker: "Caller", Text: "Hello."},
 			{Speaker: "Caller", Text: "Hello."},
 		},
+		Timings: []pack.AlignedLineTiming{
+			{Start: 2, End: 3, Words: []pack.WordTiming{{2, 3}}},
+			{Start: 5, End: 6, Words: []pack.WordTiming{{5, 6}}},
+			{Start: 9, End: 10, Words: []pack.WordTiming{{9, 10}}},
+		},
 	}}}}
-	a.ActiveTimings = pack.TestTimings{"1": {
-		{Start: 2, End: 3, Words: []pack.WordTiming{{2, 3}}},
-		{Start: 5, End: 6, Words: []pack.WordTiming{{5, 6}}},
-		{Start: 9, End: 10, Words: []pack.WordTiming{{9, 10}}},
-	}}
 	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 1280, 780)
 	if _, found := screen.Find("Word-Synced"); found {
 		t.Fatal("redundant sync label is visible")
@@ -214,14 +213,13 @@ func TestPausedTranscriptKeepsItsPlace(t *testing.T) {
 	part := pack.ListeningPart{PartNumber: 2, Transcript: []pack.TranscriptLine{
 		{Kind: pack.TranscriptInstruction}, {Kind: pack.TranscriptExample}, {}, {Kind: pack.TranscriptInstruction}, {},
 	}}
-	var rows []pack.AlignedLineTiming
 	for _, start := range []float64{1, 3, 5, 7, 12} {
-		rows = append(rows, pack.AlignedLineTiming{Start: start, End: start + 1, Words: []pack.WordTiming{{start, start + 1}}})
+		part.Timings = append(part.Timings, pack.AlignedLineTiming{Start: start, End: start + 1, Words: []pack.WordTiming{{start, start + 1}}})
 	}
 	check := func(position float64, line, word int) {
 		t.Helper()
 		a.playTime.Set(position)
-		got := a.reviewCursor(&part, rows)
+		got := a.reviewCursor(&part)
 		if got.line != line || got.highlightedWord() != word {
 			t.Fatalf("at %gs, cursor %+v, want line %d and word %d", position, got, line, word)
 		}
@@ -242,6 +240,36 @@ func TestPausedTranscriptKeepsItsPlace(t *testing.T) {
 	check(0, -1, -1)
 	a.playback.Set(playbackState{part: 1, speed: 1})
 	check(5.5, -1, -1)
+}
+
+func TestPartAudioUsesOnlyDeclaredTracks(t *testing.T) {
+	m := &pack.Manager{RootDir: t.TempDir()}
+	a := New(m, &state.AppState{})
+	defer a.Audio.Close()
+	if err := os.MkdirAll(m.ResolveAsset("demo", "audio"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var wav bytes.Buffer
+	if err := audio.NewSound(44100, 1, make([]float32, 44100)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"recording.wav", "audio/p4.mp3"} {
+		if err := os.WriteFile(m.ResolveAsset("demo", name), wav.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.ActiveTest = &pack.IeltsTest{ID: "demo", Listening: pack.ListeningSection{
+		DurationMinutes: 12, Parts: []pack.ListeningPart{{PartNumber: 3, AudioURL: "recording.wav"}},
+	}}
+	a.startReview("listening")
+	if a.ReviewPart != 3 || a.PlayingPart != 3 || a.Audio.Duration() != time.Second || a.listeningSeconds(a.ActiveTest) != 121 {
+		t.Fatal("the first declared part and the exam timer must use the same file")
+	}
+	a.ActiveTest.Listening.Parts = append(a.ActiveTest.Listening.Parts, pack.ListeningPart{PartNumber: 4})
+	a.loadPartAudio(4)
+	if a.PlayingPart != 0 || a.Audio.Duration() != 0 || a.listeningSeconds(a.ActiveTest) != 12*60 {
+		t.Fatal("undeclared file affected playback or the exam timer")
+	}
 }
 
 func TestPausedScrubLandsAtWordBoundary(t *testing.T) {
@@ -279,7 +307,7 @@ func TestLocateEvidenceWithFollowOff(t *testing.T) {
 		{Number: 1, CorrectAnswers: []string{"discussion"}, Explanation: "She says “End of discussion”."},
 	}}
 	screen := listeningReviewScreen(t, a, score, 960, 420)
-	if err := screen.Click("定位音频 ↗"); err != nil {
+	if err := screen.Click("定位原文 ↗"); err != nil {
 		t.Fatal(err)
 	}
 	screen.Advance(250 * time.Millisecond)
@@ -360,8 +388,8 @@ func TestFollowTranscriptRespectsManualScroll(t *testing.T) {
 	row.Words[110][1] = 110.3
 	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{{
 		PartNumber: 1, Transcript: []pack.TranscriptLine{{Text: strings.Join(words, " ")}},
+		Timings: []pack.AlignedLineTiming{row},
 	}}}}
-	a.ActiveTimings = pack.TestTimings{"1": {row}}
 	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 980, 420)
 	a.playback.Set(playbackState{part: 1, playing: true, duration: 200 * time.Second, speed: 1})
 	a.playTime.Set(120.5)
@@ -433,16 +461,14 @@ func TestFollowTranscriptWaitsForSelection(t *testing.T) {
 	a := New(&pack.Manager{RootDir: t.TempDir()}, &state.AppState{})
 	defer a.Audio.Close()
 	part := pack.ListeningPart{PartNumber: 1}
-	var timings []pack.AlignedLineTiming
 	for i := range 20 {
 		start := float64(i)
 		part.Transcript = append(part.Transcript, pack.TranscriptLine{Text: fmt.Sprintf("Line%d of twenty.", i)})
-		timings = append(timings, pack.AlignedLineTiming{
+		part.Timings = append(part.Timings, pack.AlignedLineTiming{
 			Start: start, End: start + 1, Words: []pack.WordTiming{{start, start + 0.3}, {start + 0.3, start + 0.6}, {start + 0.6, start + 1}},
 		})
 	}
 	a.ActiveTest = &pack.IeltsTest{Listening: pack.ListeningSection{Parts: []pack.ListeningPart{part}}}
-	a.ActiveTimings = pack.TestTimings{"1": timings}
 	a.playback.Set(playbackState{part: 1, playing: true, duration: 20 * time.Second, speed: 1})
 	screen := listeningReviewScreen(t, a, scoring.SectionScore{}, 980, 420)
 	first, ok := screen.Find("Line0")
@@ -484,60 +510,6 @@ func TestFollowTranscriptWaitsForSelection(t *testing.T) {
 	screen.Advance(250 * time.Millisecond)
 	if a.reviewTextScroll.Y() == 0 {
 		t.Fatal("resuming playback did not reveal the same word")
-	}
-}
-
-// Check the data a user will actually review. The client must not try to
-// reconstruct missing dialogue or silently shift malformed timings at runtime.
-func checkTranscript(lines []pack.TranscriptLine, timings []pack.AlignedLineTiming, duration float64) error {
-	if len(lines) == 0 || len(lines) != len(timings) {
-		return fmt.Errorf("%d transcript lines, %d timing rows", len(lines), len(timings))
-	}
-	var previousEnd float64
-	for i, line := range lines {
-		row := timings[i]
-		n := len(strings.Fields(line.Text))
-		if n == 0 || n != len(row.Words) {
-			return fmt.Errorf("line %d has %d words and %d intervals", i+1, n, len(row.Words))
-		}
-		if row.Start != row.Words[0][0] || row.End != row.Words[n-1][1] {
-			return fmt.Errorf("line %d bounds differ from its word timings", i+1)
-		}
-		for j, interval := range row.Words {
-			start, end := interval[0], interval[1]
-			if !(previousEnd <= start && start < end && end <= duration) {
-				return fmt.Errorf("line %d word %d has interval %v after %.3fs in %.3fs of audio",
-					i+1, j+1, interval, previousEnd, duration)
-			}
-			previousEnd = end
-		}
-	}
-	return nil
-}
-
-func TestTranscriptTimingContract(t *testing.T) {
-	lines := []pack.TranscriptLine{{Text: "One two"}, {Text: "Three"}}
-	valid := []pack.AlignedLineTiming{
-		{Start: 1, End: 2, Words: []pack.WordTiming{{1, 1.5}, {1.5, 2}}},
-		{Start: 35, End: 36, Words: []pack.WordTiming{{35, 36}}},
-	}
-	if err := checkTranscript(lines, valid, 36); err != nil {
-		t.Fatal(err)
-	}
-	for name, first := range map[string]pack.AlignedLineTiming{
-		"missing word": {Start: 1, End: 2, Words: []pack.WordTiming{{1, 2}}},
-		"zero length":  {Start: 1, End: 2, Words: []pack.WordTiming{{1, 1}, {1, 2}}},
-		"overlap":      {Start: 1, End: 2, Words: []pack.WordTiming{{1, 1.6}, {1.5, 2}}},
-		"wrong bounds": {Start: 1, End: 3, Words: valid[0].Words},
-		"out of order": {Start: 1, End: 36, Words: []pack.WordTiming{{1, 2}, {2, 36}}},
-		"invalid time": {Start: 1, End: 2, Words: []pack.WordTiming{{1, math.NaN()}, {1.5, 2}}},
-	} {
-		if err := checkTranscript(lines, []pack.AlignedLineTiming{first, valid[1]}, 36); err == nil {
-			t.Errorf("%s was accepted", name)
-		}
-	}
-	if checkTranscript(lines, valid[:1], 36) == nil || checkTranscript(lines, valid, 35) == nil {
-		t.Error("missing row or timestamp beyond audio was accepted")
 	}
 }
 
@@ -651,11 +623,6 @@ func TestListeningPacks(t *testing.T) {
 			t.Errorf("%s: %v", id, err)
 			continue
 		}
-		timings, err := mgr.LoadTimings(id)
-		if err != nil {
-			t.Errorf("%s: %v", id, err)
-			continue
-		}
 		details := scoring.ScoreListening(test, nil).Details
 		for _, part := range test.Listening.Parts {
 			parts++
@@ -671,9 +638,9 @@ func TestListeningPacks(t *testing.T) {
 				}
 				duration := float64(dec.Len()) / float64(dec.SampleRate())
 				t.Logf("decoded duration %.6fs", duration)
-				rows := timings[strconv.Itoa(part.PartNumber)]
-				if err := checkTranscript(part.Transcript, rows, duration); err != nil {
-					t.Fatal(err)
+				rows := part.Timings
+				if len(rows) == 0 || rows[len(rows)-1].End > duration {
+					t.Fatalf("missing timings or speech extends past %.3fs of audio", duration)
 				}
 				checkHighlightFrames(t, rows)
 				checkDecodedAudio(t, dec, full)

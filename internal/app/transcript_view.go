@@ -39,14 +39,14 @@ func (v *transcriptView) reveal(anchor listeningQAnchor) {
 	at.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center, NearestContainer: true})
 }
 
-func (a *App) reviewCursor(part *pack.ListeningPart, timings []pack.AlignedLineTiming) transcriptCursor {
+func (a *App) reviewCursor(part *pack.ListeningPart) transcriptCursor {
 	clock := a.playback.Get()
 	if clock.part != part.PartNumber {
 		return transcriptCursor{line: -1, word: -1}
 	}
-	cur := clock.transcriptAt(timings, a.playTime.Get())
+	cur := clock.transcriptAt(part.Timings, a.playTime.Get())
 	// A hidden announcement leaves the reader at the last visible line.
-	for cur.line >= 0 && cur.line < len(part.Transcript) {
+	for cur.line >= 0 {
 		kind := part.Transcript[cur.line].Kind
 		hidden := kind == pack.TranscriptInstruction && !a.ShowInstructions.Get() ||
 			kind == pack.TranscriptExample && !a.ShowExamples.Get()
@@ -56,7 +56,7 @@ func (a *App) reviewCursor(part *pack.ListeningPart, timings []pack.AlignedLineT
 		cur.line--
 		cur.word, cur.inGap = -1, true
 		if cur.line >= 0 {
-			cur.word = len(timings[cur.line].Words) - 1
+			cur.word = len(part.Timings[cur.line].Words) - 1
 		}
 	}
 	return cur
@@ -92,17 +92,16 @@ func transcriptCardStyle(wp WorkspacePalette, current, focused bool) s.Attr {
 
 // Use the text engine's own inline click targets. They stay under the exact
 // glyphs when a line wraps, the user drags the split, or a badge precedes it.
-func (v *transcriptView) words(li int, line pack.TranscriptLine, row *pack.AlignedLineTiming, active *ui.Memo[int]) {
+func (v *transcriptView) words(li int, line pack.TranscriptLine, timings []pack.WordTiming, active *ui.Memo[int]) {
 	a, wp := v.app, v.palette
 	owners, badges := v.owners[li], v.badges[li]
 	words := strings.Fields(line.Text)
-	hasWords := row != nil && len(row.Words) == len(words)
 	highlight := s.Hex("#7c3aed")
 	if wp.IsDark {
 		highlight = s.Hex("#8b5cf6")
 	}
 	runs := make([]ui.Element, len(words))
-	paragraph := ui.RichText(func() {
+	ui.RichText(func() {
 		for wi, w := range words {
 			if wi > 0 {
 				ui.Text(" ")
@@ -131,13 +130,13 @@ func (v *transcriptView) words(li int, line pack.TranscriptLine, row *pack.Align
 					q = evidence.question(focus)
 				}
 				switch {
-				case hasWords && wi == current:
+				case wi == current:
 					return s.Of(s.Background(highlight), s.TextColor(s.Hex("#ffffff")))
 				case q > 0 && q == focus:
 					return s.Of(s.Background(wp.EvFocusBg), s.TextColor(wp.EvFocusFg))
 				case (q > 0 || keyword) && a.HighlightKeywords.Get():
 					return s.Of(s.Background(wp.EvBg), s.TextColor(wp.EvFg))
-				case hasWords && current >= 0 && wi > current:
+				case current >= 0 && wi > current:
 					return s.TextColor(s.Palette.TextMuted)
 				default:
 					return s.TextColor(s.Palette.Text)
@@ -150,12 +149,10 @@ func (v *transcriptView) words(li int, line pack.TranscriptLine, row *pack.Align
 				run.Style(s.Padding(0.5, 1.5))
 			}
 			runs[wi] = run
-			if row != nil || hasEvidence {
+			if timings != nil || hasEvidence {
 				run.Style(s.Hover(s.Underline(false))).OnClick(func() {
-					if hasWords {
-						a.playFrom(row.Words[wi][0])
-					} else if row != nil {
-						a.playFrom(row.Start)
+					if timings != nil {
+						a.playFrom(timings[wi][0])
 					}
 					if q := evidence.question(a.ReviewFocusQ.Peek()); q > 0 {
 						v.focusAnswer(q)
@@ -165,19 +162,14 @@ func (v *transcriptView) words(li int, line pack.TranscriptLine, row *pack.Align
 		}
 	}).Key(fmt.Sprintf("trw-%d-%d", v.part, li)).
 		Style(s.FontSize(13.5), s.LineHeight(1.75), s.Width(s.Fill))
-	if row != nil && !hasWords {
-		runs = []ui.Element{paragraph}
-	}
 	v.targets[li] = runs
 }
 
 func (v *transcriptView) target(line, word int) ui.Element {
-	if line < 0 || line >= len(v.targets) || len(v.targets[line]) == 0 {
+	if line < 0 || line >= len(v.targets) || word < 0 || word >= len(v.targets[line]) {
 		return ui.Element{}
 	}
-	runs := v.targets[line]
-	// A pack with only line timestamps has a single target per line.
-	return runs[max(0, min(word, len(runs)-1))]
+	return v.targets[line][word]
 }
 
 // Follow the spoken word even in a paragraph taller than the viewport.

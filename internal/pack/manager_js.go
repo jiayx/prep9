@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -227,30 +228,6 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 	return out, nil
 }
 
-func (m *Manager) LoadTest(packID string) (*IeltsTest, error) {
-	raw, err := m.ReadAssetBytes(packID, "test.json")
-	if err != nil {
-		return nil, err
-	}
-	var t IeltsTest
-	if err := json.Unmarshal(raw, &t); err != nil {
-		return nil, err
-	}
-	return &t, nil
-}
-
-func (m *Manager) LoadTimings(packID string) (TestTimings, error) {
-	raw, err := m.ReadAssetBytes(packID, "timings.json")
-	if err != nil {
-		return nil, nil
-	}
-	var tm TestTimings
-	if err := json.Unmarshal(raw, &tm); err != nil {
-		return nil, err
-	}
-	return tm, nil
-}
-
 func (m *Manager) ResolveAsset(packID, relPath string) string {
 	return sanitizeID(packID) + "/" + cleanAssetRelPath(relPath)
 }
@@ -260,8 +237,8 @@ func (m *Manager) ReadAssetBytes(packID, relPath string) ([]byte, error) {
 	m.mu.RLock()
 	val, ok := m.files[key]
 	m.mu.RUnlock()
-	if !ok || val.IsUndefined() || val.IsNull() {
-		return nil, fmt.Errorf("asset not found: %s", key)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", key, fs.ErrNotExist)
 	}
 	u8 := js.Global().Get("Uint8Array").New(val)
 	buf := make([]byte, u8.Get("byteLength").Int())
@@ -366,19 +343,14 @@ func (m *Manager) DownloadAndInstall(
 			return nil, fmt.Errorf("sha256 mismatch: expected %s, got %s", expected, got)
 		}
 	}
-	return m.InstallZipBytes(buf.Bytes())
-}
-
-func (m *Manager) InstallZip(_ string) (*InstalledPack, error) {
-	return nil, errors.New("use Import .zip button in browser")
-}
-
-func (m *Manager) InstallZipBytes(data []byte) (*InstalledPack, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	if err != nil {
 		return nil, fmt.Errorf("open zip: %w", err)
 	}
+	return m.installZip(zr)
+}
 
+func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 	var manifest *Manifest
 	var testRaw []byte
 	files := map[string][]byte{}

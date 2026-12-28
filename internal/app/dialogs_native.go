@@ -5,50 +5,24 @@ package app
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
 )
 
-func (a *App) OpenImportDialog() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title: "Import IELTS Pack (.zip / .ielts)",
-			Filters: []mygo.FileFilter{
-				{Name: "IELTS Pack", Extensions: []string{"zip", "ielts"}},
-			},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		if a.Window != nil {
-			a.Window.Update(func() {
-				a.ImportLocalZip(paths[0])
-			})
-		}
-	}()
-}
-
 func (a *App) OpenDataDir() {
 	dir := a.State.DataDir()
 	if dir == "" {
 		return
 	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "ios":
+	if runtime.GOOS == "ios" {
 		a.ShowToast("Open Files app → On My iPad → Prep9", false)
 		return
-	case "darwin":
-		cmd = exec.Command("open", dir)
-	case "windows":
-		cmd = exec.Command("explorer", dir)
-	default:
-		cmd = exec.Command("xdg-open", dir)
 	}
-	_ = cmd.Start()
+	if err := mygo.Shell.OpenPath(dir); err != nil {
+		a.ShowToast("Could not open data folder: "+err.Error(), true)
+	}
 }
 
 func (a *App) ExportBackupDialog() {
@@ -70,21 +44,6 @@ func (a *App) ExportBackupDialog() {
 					a.ShowToast("Backup exported successfully", false)
 				}
 			})
-		}
-	}()
-}
-
-func (a *App) ImportBackupDialog() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title:   "Import Prep9 Backup (.json)",
-			Filters: []mygo.FileFilter{{Name: "JSON Backup", Extensions: []string{"json"}}},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		if a.Window != nil {
-			a.Window.Update(func() { a.restoreBackup(a.State.ImportFrom(paths[0])) })
 		}
 	}()
 }
