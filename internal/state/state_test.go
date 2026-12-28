@@ -18,9 +18,10 @@ func TestSQLiteRoundTrip(t *testing.T) {
 	st.CandidateID = "IELTS-888888"
 	st.CatalogURLs = []string{"https://example.com/catalog.json"}
 	st.Settings = DisplaySettings{
-		Contrast: ContrastWhiteOnBlack,
-		TextSize: TextSizeLarge,
-		Theme:    ThemeDark,
+		Contrast:      ContrastWhiteOnBlack,
+		TextSize:      TextSizeLarge,
+		Theme:         ThemeDark,
+		WritingTarget: 6.5,
 	}
 	st.Attempts["cam15-t1"] = Attempt{
 		TestID:           "cam15-t1",
@@ -90,7 +91,7 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if st2.CandidateID != "IELTS-888888" || st2.Settings.Theme != ThemeDark {
+	if st2.CandidateID != "IELTS-888888" || st2.Settings.Theme != ThemeDark || st2.Settings.WritingTarget != 6.5 {
 		t.Fatalf("SQLite settings mismatch: %+v", st2)
 	}
 	if st2.Versions["cam15-t1"] != "second-edition" || st2.LatestRecord("cam15-t1") != nil {

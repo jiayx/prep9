@@ -431,6 +431,12 @@ func (a *App) viewLibraryBody() {
 	})
 }
 
+var practiceSections = []struct{ id, lbl string }{
+	{"listening", "Listening"},
+	{"reading", "Reading"},
+	{"writing", "Writing"},
+}
+
 func (a *App) viewInstalledCompactRow(p pack.InstalledPack, withDivider bool) {
 	wp := workspacePalette()
 	isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
@@ -467,6 +473,13 @@ func (a *App) viewInstalledCompactRow(p pack.InstalledPack, withDivider bool) {
 				ui.PrimaryButton("Mock").Key("cr-full-" + p.Manifest.ID).OnClick(func() {
 					a.OpenTest(p.Manifest.ID, "listening", "full")
 				})
+				if p.Manifest.Kind == "full-test" {
+					ui.Button("Practice").Key("cr-practice-" + p.Manifest.ID).PopoverMenuButton(func(m *ui.Menu) {
+						for _, sec := range practiceSections {
+							m.Item(sec.lbl).OnClick(func() { a.OpenTest(p.Manifest.ID, sec.id, "single") })
+						}
+					})
+				}
 				ui.Button("Review").Key("cr-rev-" + p.Manifest.ID).OnClick(func() {
 					a.OpenResults(p.Manifest.ID, "listening")
 				})
@@ -573,13 +586,7 @@ func (a *App) viewInstalledCard(p pack.InstalledPack) {
 					ui.PrimaryButton(startLbl).Key("full-" + p.Manifest.ID).Style(s.NoShrink(true)).OnClick(func() {
 						a.OpenTest(p.Manifest.ID, "listening", "full")
 					})
-					for _, sec := range []struct {
-						id, lbl string
-					}{
-						{"listening", "Listening"},
-						{"reading", "Reading"},
-						{"writing", "Writing"},
-					} {
+					for _, sec := range practiceSections {
 						sb := ui.ButtonBase().Key(sec.id+"-"+p.Manifest.ID).Style(s.Padding(5, 8), s.Radius(6), s.Cursor(s.CursorPointer), s.NoShrink(true))
 						sb.Style(s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(wp.RowHover), s.TextColor(s.Palette.Text)))
 						sb.Children(func() {

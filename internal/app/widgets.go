@@ -36,12 +36,19 @@ func viewSegmentedTabs(key, active string, tabs []segmentedTab, size float32, pi
 		return
 	}
 	idx := 0
+	labels := make([]string, len(tabs))
 	for i, tab := range tabs {
+		labels[i] = tab.Label
 		if tab.ID == active {
 			idx = i
-			break
 		}
 	}
+	selected := ui.NewSignal(idx)
+	viewSegmentedControl(key, selected, labels, size, func() { pick(tabs[selected.Peek()].ID) })
+}
+
+// Keep the selection bound when another control can also change it.
+func viewSegmentedControl(key string, selected *ui.Signal[int], labels []string, size float32, change func()) ui.Element {
 	if size <= 0 {
 		size = 12.5
 	}
@@ -51,18 +58,18 @@ func viewSegmentedTabs(key, active string, tabs []segmentedTab, size float32, pi
 		track = s.RGBA(255, 255, 255, .07)
 		bg, fg = s.Hex("#334155"), s.Hex("#f8fafc")
 	}
-	selected := ui.NewSignal(idx)
 	parts := ui.SegmentedBase(selected)
 	parts.Group.Key(key).Style(s.Padding(3), s.Radius(8), s.Background(track), s.Gap(2), s.Align(s.Center)).
-		OnChange(func() { pick(tabs[selected.Peek()].ID) }).Children(func() {
-		for _, tab := range tabs {
-			parts.Segment().Style(s.Padding(4, 12), s.Radius(6), s.Cursor(s.CursorPointer),
+		OnChange(change).Children(func() {
+		for _, label := range labels {
+			parts.Segment().Label(label).Style(s.Padding(4, 12), s.Radius(6), s.Cursor(s.CursorPointer),
 				s.TextColor(s.Palette.TextMuted), s.Hover(s.TextColor(s.Palette.Text)),
 				s.Checked(s.TextColor(fg), s.Background(bg), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(15, 23, 42, .12)}))).Children(func() {
-				ui.Text(tab.Label).Style(s.FontSize(size), s.FontWeight(500), s.SingleLine(true))
+				ui.Text(label).Style(s.FontSize(size), s.FontWeight(500), s.SingleLine(true))
 			})
 		}
 	})
+	return parts.Group
 }
 
 func viewBackIconButton(key string, bg, hoverBg, bdr, fg s.Color) ui.Element {

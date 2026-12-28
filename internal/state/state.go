@@ -31,9 +31,10 @@ const (
 )
 
 type DisplaySettings struct {
-	Contrast ContrastMode `json:"contrast"`
-	TextSize TextSizeMode `json:"textSize"`
-	Theme    ThemeMode    `json:"theme,omitempty"`
+	Contrast      ContrastMode `json:"contrast"`
+	TextSize      TextSizeMode `json:"textSize"`
+	Theme         ThemeMode    `json:"theme,omitempty"`
+	WritingTarget float64      `json:"writingTarget,omitempty"`
 }
 
 type TypeStat struct {
@@ -150,6 +151,9 @@ func (s *AppState) ImportFrom(path string) error {
 	}
 	if incoming.Settings.Theme != "" {
 		s.Settings.Theme = incoming.Settings.Theme
+	}
+	if incoming.Settings.WritingTarget != 0 {
+		s.Settings.WritingTarget = incoming.Settings.WritingTarget
 	}
 	if incoming.Attempts != nil {
 		s.Attempts = incoming.Attempts

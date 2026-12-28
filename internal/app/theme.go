@@ -169,6 +169,7 @@ func workspacePalette() WorkspacePalette {
 
 // ExamPalette holds the pixel-exact Official Inspera color tokens for all 3 contrast modes.
 type ExamPalette struct {
+	IsDark         bool
 	Surface        s.Color
 	SurfaceAlt     s.Color
 	PartBannerBg   s.Color
@@ -199,6 +200,7 @@ func paletteFor(mode state.ContrastMode) ExamPalette {
 	switch mode {
 	case state.ContrastWhiteOnBlack:
 		return ExamPalette{
+			IsDark:         true,
 			Surface:        s.Hex("#0d0d0d"),
 			SurfaceAlt:     s.Hex("#171717"),
 			PartBannerBg:   s.Hex("#1a1a1a"),
@@ -226,6 +228,7 @@ func paletteFor(mode state.ContrastMode) ExamPalette {
 		}
 	case state.ContrastYellowOnBlack:
 		return ExamPalette{
+			IsDark:         true,
 			Surface:        s.Hex("#0a0a00"),
 			SurfaceAlt:     s.Hex("#161600"),
 			PartBannerBg:   s.Hex("#1a1a00"),

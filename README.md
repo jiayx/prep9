@@ -48,6 +48,7 @@
 
 ## Highlights
 
+- **[Writing coach](./docs/writing-coach.md)** gives you a four-paragraph plan for each Academic Writing task. Select any paragraph to compare three ways to begin it, or ask your signed-in Codex CLI for a lesson and feedback at your target band. Task 2 can include a third body paragraph when needed. Offline hints and copyable prompts also work on the web and iPad. Coaching is available in Writing practice and stays off in full mock tests.
 - **Authentic Computer-Delivered Exam Feel**: Split-pane Reading & Writing, countdown alerts, bottom question navigation, 3 text sizes & 3 high-contrast themes, explicit Back button, click-to-zoom diagram/map lightbox, and Listening audio shortcuts (`Space`, `←` / `→`).
 - **Full IELTS Question Types**: Single/multiple choice, True/False/Not Given, Yes/No/Not Given, natural single-paragraph inline fill-in-the-blanks, multi-table Writing Task 1, matching tables, and smooth drag-and-drop for List of Headings and Summary Word Banks.
 - **Highlights, Notes & Vocabulary Notebook**: Select any text to highlight, attach a note (managed in the side Notes drawer), or save unfamiliar words with their original sentence to the built-in **Vocabulary** notebook with Learning / Mastered tracking.

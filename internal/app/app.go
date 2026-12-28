@@ -94,6 +94,7 @@ type App struct {
 	// Active Exam / Results state
 	ActiveTest     *pack.IeltsTest
 	historyReview  *historicalReview
+	writingCoach   writingCoach
 	ActiveSection  string // "listening" | "reading" | "writing"
 	ExamMode       string // "full" | "single"
 	ActivePart     int
@@ -456,6 +457,7 @@ func (a *App) OpenTest(packID, section, mode string) {
 		return
 	}
 	a.historyReview = nil
+	a.writingCoach.reset()
 	a.ActiveTest = t
 	if p := a.InstalledByID(packID); p != nil {
 		a.State.SelectVersion(packID, p.Manifest.QuestionsSHA256)
@@ -643,7 +645,10 @@ func (a *App) View() {
 	ui.Show(func() bool {
 		a.page.Get()
 		return a.Screen == ScreenExam && a.ActiveTest != nil
-	}, a.runExamClock)
+	}, func() {
+		ui.OnCleanup(a.writingCoach.reset)
+		a.runExamClock()
+	})
 
 	ui.Dynamic(func() {
 		a.page.Get()

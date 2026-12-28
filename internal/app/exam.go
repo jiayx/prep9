@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/jiayx/prep9/internal/coach"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
 	"github.com/jiayx/prep9/internal/state"
@@ -184,6 +185,16 @@ func (a *App) viewExamHeader(pal ExamPalette, att *state.Attempt) {
 			vol := ui.NewSignal(a.Audio.Volume())
 			ui.Text("Vol").Style(style.FontSize(11), style.TextColor(pal.TextMuted))
 			ui.Slider(vol, 0, 1).Key("hdr-vol").Style(style.Width(72)).OnChange(func() { a.Audio.SetVolume(vol.Peek()) })
+		}
+		if panel := a.practiceCoach(); panel != nil {
+			ui.Button(func() string {
+				if panel.open.Get() {
+					return "Show question"
+				}
+				return "Writing coach"
+			}).Key("w-coach-toggle").KeepFocus().OnClick(func() {
+				panel.open.Set(!panel.open.Peek())
+			})
 		}
 		ui.Button("≡ Options").Key("hdr-opts").OnClick(func() {
 			a.OptionsSub = "root"
@@ -512,51 +523,87 @@ func (a *App) viewWritingBody(pal ExamPalette, fs float32, att *state.Attempt) {
 		})
 	})
 
+	draft := ui.NewSignal(*textPtr)
+	panel := a.practiceCoach()
+	var questionScroll *ui.ScrollState
+	bottom := float32(72)
+	if panel != nil {
+		ui.OnCleanup(panel.stop)
+		questionScroll = panel.questionScroll
+		bottom = 20
+	}
+	var editor *ui.TextAreaElement
+	excerpt := func() string {
+		start, end := editor.TextSelection()
+		return coach.Excerpt(draft.Peek(), start, end)
+	}
 	ui.SplitPercent(a.SplitPct,
 		func() {
-			ui.ScrollView().Key("w-left-"+strconv.Itoa(a.ActivePart)).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
-					if isTask1 {
-						t1 := a.ActiveTest.Writing.Task1
-						ui.Text(t1.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
-						ui.Text(t1.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
-						w1Imgs := collectImageURLs(t1.Visual.ImageURL, t1.Visual.ImageURLs)
-						for _, imgURL := range w1Imgs {
-							a.viewPackImage(pal, imgURL)
-						}
-						for _, tbl := range t1.Visual.Tables {
-							viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
-						}
-						if t1.Visual.Caption != "" {
-							ui.Text(t1.Visual.Caption).Style(style.FontSize(fs-2), style.TextColor(pal.TextMuted), style.Width(style.Fill))
-						}
-					} else {
-						t2 := a.ActiveTest.Writing.Task2
-						ui.Text(t2.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
-						ui.Box().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(4)).Children(func() {
-							ui.Text(t2.Prompt).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
-						})
-						ui.Text(t2.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
-					}
-				})
+			ui.Dynamic(func() {
+				if panel != nil && panel.open.Get() {
+					panel.view(pal, fs, excerpt, a.writingCoach.ask)
+					return
+				}
+				a.viewWritingQuestion(pal, fs, questionScroll)
 			})
 		},
 		func() {
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24), style.Gap(10)).Children(func() {
-				draft := ui.NewSignal(*textPtr)
-				ui.TextArea(draft).
-					Placeholder(fmt.Sprintf("Type your IELTS Academic Writing Task %d response here...", a.ActivePart)).Key("w-editor-"+strconv.Itoa(a.ActivePart)).
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, bottom, 24), style.Gap(10)).Children(func() {
+				editor = ui.TextArea(draft)
+				if panel != nil {
+					editor.Style(style.Background(pal.InputBg), style.TextColor(pal.Text))
+				}
+				editor.Placeholder(fmt.Sprintf("Type your IELTS Academic Writing Task %d response here...", a.ActivePart)).Label("Writing response").Key("w-editor-"+strconv.Itoa(a.ActivePart)).
 					Style(style.Width(style.Fill), style.Grow(1), style.FontSize(fs)).OnChange(func() {
 					*textPtr = draft.Peek()
 					a.saveAttempt(att)
 				})
-				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Wrap(true), style.Gap(10)).Children(func() {
+					if panel != nil {
+						check := func() { panel.preview(coach.Review, excerpt()) }
+						editor.OnSubmit(check)
+						ui.Button("Check sentence").Key("w-check-sentence").KeepFocus().
+							Tooltip("Preview the selection or current sentence in Writing coach").OnClick(check)
+					}
 					ui.Text(func() string { return fmt.Sprintf("Words: %d", scoring.CountWords(draft.Get())) }).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(pal.Text))
 				})
 			})
 		},
 	).Key("w-split").
 		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+}
+
+func (a *App) viewWritingVisual(pal ExamPalette, fs float32, visual pack.WritingVisual) {
+	w1Imgs := collectImageURLs(visual.ImageURL, visual.ImageURLs)
+	for _, imgURL := range w1Imgs {
+		a.viewPackImage(pal, imgURL)
+	}
+	for _, tbl := range visual.Tables {
+		viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
+	}
+	if visual.Caption != "" {
+		ui.Text(visual.Caption).Style(style.FontSize(fs-2), style.TextColor(pal.TextMuted), style.Width(style.Fill))
+	}
+}
+
+func (a *App) viewWritingQuestion(pal ExamPalette, fs float32, scroll *ui.ScrollState) {
+	ui.ScrollView().Key("w-left-"+strconv.Itoa(a.ActivePart)).TrackScroll(scroll).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+			if a.ActivePart != 2 {
+				t1 := a.ActiveTest.Writing.Task1
+				ui.Text(t1.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+				ui.Text(t1.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
+				a.viewWritingVisual(pal, fs, t1.Visual)
+			} else {
+				t2 := a.ActiveTest.Writing.Task2
+				ui.Text(t2.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+				ui.Box().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(4)).Children(func() {
+					ui.Text(t2.Prompt).Style(style.FontSize(fs), style.FontWeight(style.Bold), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
+				})
+				ui.Text(t2.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
+			}
+		})
+	})
 }
 
 func (a *App) viewQuestionGroup(
