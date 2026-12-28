@@ -10,6 +10,7 @@ type Outline struct {
 	Topic      Topic
 	Paragraphs []Paragraph
 	Example    *ExamplePlan
+	Reasoning  *Reasoning
 }
 
 func OutlineFor(task int, id, kind, question string) Outline {
@@ -40,6 +41,9 @@ func OutlineFor(task int, id, kind, question string) Outline {
 			q := parts[i][strings.LastIndexByte(parts[i], '.')+1:]
 			describeQuestion(&o.Paragraphs[i+1], strings.TrimSpace(q))
 		}
+	}
+	if task == 2 {
+		o.Reasoning = o.essayPractice(id)
 	}
 	return o
 }

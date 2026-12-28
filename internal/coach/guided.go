@@ -19,6 +19,7 @@ type Lesson struct {
 	Title       string      `json:"title"`
 	Paragraphs  []Paragraph `json:"paragraphs"`
 	ThirdReason string      `json:"thirdReason"`
+	Reasoning   *Reasoning  `json:"reasoning,omitempty"`
 }
 
 type Paragraph struct {
@@ -52,6 +53,9 @@ func (l *Lesson) valid(task int) bool {
 	}
 	want := roles(task, third)
 	if len(l.Paragraphs) != len(want) {
+		return false
+	}
+	if task == 2 && !l.Reasoning.valid(len(want)-2) || task == 1 && l.Reasoning != nil {
 		return false
 	}
 	for i := range l.Paragraphs {
@@ -114,7 +118,8 @@ func (e Exercise) lessonBrief() string {
 	}
 	return base + "Introduction 直接回应所有设问，需要表态时说清立场。Body 1 和 Body 2 各讲清一个中心，教我从观点写到为什么，再用具体例子或结果支撑。Conclusion 简短总结回答，不引入新论点。" +
 		"观点题可以用两个理由，双边讨论分别解释双方并贯穿个人看法，利弊题按要求权衡，多问任务逐问回应，措施要对准问题。没有给出立场时给我可选择的角度，不擅自替我决定。" +
-		"优先用两段正文。只有题目确实有第三个需要单独展开的任务，或我明确要求三段正文时，才在 Conclusion 前加 Body 3，并简短解释原因。举例、让步、个人立场或更高目标分本身不需要单独加一段。"
+		"优先用两段正文。只有题目确实有第三个需要单独展开的任务，或我明确要求三段正文时，才在 Conclusion 前加 Body 3，并简短解释原因。举例、让步、个人立场或更高目标分本身不需要单独加一段。" +
+		"先审题，点出对象、限制词、比较范围和必须回答的问题。每个正文段推荐一种能支持本段的不同思路。\n" + argumentBrief()
 }
 
 const lessonOutput = "按 JSON 返回纯文本。title 用简短中文概括本题怎么分段。thirdReason 仅在有 Body 3 时填加段原因，否则填空字符串。paragraphs 按顺序每段一项，role 使用给定的英文段名。focus 用约 16 字中文写本段具体写什么，不重复段名。task 用两句以内的中文教我先写什么、怎么接，给我一个能立刻动笔的小任务。frame 给一个能直接引出这一段的英文起句，用 [中文提示] 标出可替换部分。verbs 给 2 到 3 个相关常用英文动词搭配及简短中文用法。example 用同一句型另换话题自拟一句英文示范，便于我照着写，不能冒充范文或原题事实。不要编号或使用 Markdown。"

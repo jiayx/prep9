@@ -41,6 +41,9 @@ type coachPanel struct {
 	open           ui.Signal[bool]
 	mode           ui.Signal[int]
 	entries        [coach.Review + 1]coachEntry
+	arguments      *argumentPractice
+	training       ui.Signal[*argumentPractice]
+	another        func(coach.Argument) coach.Transfer
 }
 
 type coachEntry struct {
@@ -60,11 +63,12 @@ type coachEntry struct {
 }
 
 type writingCourse struct {
-	lesson   *coach.Lesson
-	band     float64
-	index    ui.Signal[int]
-	attempts []coachEntry
-	drafts   map[string]string
+	lesson    *coach.Lesson
+	band      float64
+	index     ui.Signal[int]
+	attempts  []coachEntry
+	drafts    map[string]string
+	arguments *argumentPractice
 }
 
 // Keep a trial with its paragraph even when adding or removing Body 3.
@@ -158,6 +162,10 @@ func (a *App) practiceCoach() *coachPanel {
 			p.entries[i].visual = ui.NewSignal(i == int(coach.Guided) && (p.tables != "" || p.figures != nil))
 		}
 		p.outline = coach.OutlineFor(p.task, a.ActiveTest.ID, kind, p.question)
+		if p.task == 2 {
+			p.arguments = newArgumentPractice(p.outline.Reasoning, nil)
+			p.another = a.anotherWritingQuestion
+		}
 		*slot = p
 	}
 	return *slot
@@ -182,6 +190,10 @@ func (a *App) setWritingTarget(band float64) {
 		if p == nil || p.target.Peek() == target {
 			continue
 		}
+		if p.training.Peek() != p.arguments {
+			p.leaveArguments()
+		}
+		p.arguments.resetFeedback()
 		for i := range p.entries {
 			e := &p.entries[i]
 			if c := e.course.Peek(); c != nil {
@@ -210,6 +222,7 @@ func (e *coachEntry) resetRequest() {
 }
 
 func (p *coachPanel) stop() {
+	p.arguments.stop()
 	for i := range p.entries {
 		p.entries[i].stop()
 	}
@@ -242,6 +255,7 @@ func (p *coachPanel) exercise() coach.Exercise {
 
 // Previewing or editing text never starts a model request.
 func (p *coachPanel) preview(mode coach.Mode, text string) {
+	p.leaveArguments()
 	p.open.Set(true)
 	p.mode.Set(int(mode))
 	e := &p.entries[mode]
@@ -272,6 +286,7 @@ func (p *coachPanel) edited(mode coach.Mode) {
 
 func (e *coachEntry) stop() {
 	if c := e.course.Peek(); c != nil {
+		c.arguments.stop()
 		for i := range c.attempts {
 			c.attempts[i].stop()
 		}
@@ -301,7 +316,10 @@ func (e *coachEntry) clear() {
 
 func (p *coachPanel) copyPrompt() {
 	input := p.exercise()
-	e := &p.entries[input.Mode]
+	p.entries[input.Mode].copyExercise(input)
+}
+
+func (e *coachEntry) copyExercise(input coach.Exercise) {
 	if err := input.Validate(); err != nil {
 		e.problem = err.Error()
 	} else {
@@ -312,7 +330,7 @@ func (p *coachPanel) copyPrompt() {
 	e.changed.Notify()
 }
 
-func (e *coachEntry) request(ask coach.AskFunc, input coach.Exercise) {
+func (p *coachPanel) request(e *coachEntry, ask coach.AskFunc, input coach.Exercise) {
 	if input.Mode == coach.Guided {
 		// Keep the last set and the learner's attempts if regeneration fails.
 		e.stop()
@@ -349,6 +367,7 @@ func (e *coachEntry) request(ask coach.AskFunc, input coach.Exercise) {
 				e.problem = err.Error()
 			case hint.Lesson != nil:
 				course := newCourse(hint.Lesson, input.Band, e.course.Peek(), e.startRole.Peek())
+				course.arguments = newArgumentPractice(hint.Lesson.Reasoning, p.arguments)
 				e.startRole.Set("")
 				e.course.Set(course)
 				e.configuring.Set(false)

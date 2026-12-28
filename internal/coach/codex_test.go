@@ -17,6 +17,12 @@ import (
 func TestLessonRequiresOrderedParagraphs(t *testing.T) {
 	makeLesson := func(task int, third bool) Lesson {
 		l := Lesson{Title: "  分组  "}
+		if task == 2 {
+			l.Reasoning = essays["cam11-t1"].plan()
+			if third {
+				l.Reasoning.Bodies = append(l.Reasoning.Bodies, patterns[community].Practice)
+			}
+		}
 		if third {
 			l.ThirdReason = "第三个独立设问需要回应。"
 		}
@@ -65,6 +71,37 @@ func TestLessonRequiresOrderedParagraphs(t *testing.T) {
 	l.ThirdReason = " "
 	if _, err := decode(l, 2); !errors.Is(err, errFormat) {
 		t.Fatal("third body without reason accepted")
+	}
+	for _, change := range []func(*Lesson){
+		func(l *Lesson) { l.Reasoning = nil },
+		func(l *Lesson) { l.Reasoning.Reading = " " },
+		func(l *Lesson) { l.Reasoning.Bodies = l.Reasoning.Bodies[:1] },
+		func(l *Lesson) { l.Reasoning.Bodies = append(l.Reasoning.Bodies, patterns[community].Practice) },
+		func(l *Lesson) { l.Reasoning.Bodies[0].Chain = "unknown" },
+		func(l *Lesson) { l.Reasoning.Bodies[0].Start = strings.Repeat("文", 101) },
+		func(l *Lesson) { l.Reasoning.Bodies[0].Bridge = " \n" },
+		func(l *Lesson) { l.Reasoning.Bodies[0].Result = l.Reasoning.Bodies[0].Start },
+		func(l *Lesson) { l.Reasoning.Bodies[1] = l.Reasoning.Bodies[0] },
+	} {
+		bad := makeLesson(2, false)
+		change(&bad)
+		if _, err := decode(bad, 2); !errors.Is(err, errFormat) {
+			t.Errorf("bad reasoning accepted: %+v", bad.Reasoning)
+		}
+	}
+}
+
+func TestArgumentFeedbackMatchesTheStep(t *testing.T) {
+	raw := []byte(`{"focus":"省了时间。","next":"谁用这段时间做了什么？","frame":"[Someone] can ...","chunks":["save time"],"example":"A sentence.","practice":"Unrelated practice."}`)
+	ex := Exercise{Mode: Review, Step: Reason}
+	h, err := decodeHint(raw, ex)
+	if err != nil || h.Focus == "" || h.Next == "" || h.Frame != "" || h.Practice != "" || h.Example != "" || len(h.Chunks) > 0 {
+		t.Fatalf("wrong Chinese feedback %+v %v", h, err)
+	}
+	ex.Step = Express
+	h, err = decodeHint(raw, ex)
+	if err != nil || h.Frame == "" || len(h.Chunks) == 0 || h.Example == "" || h.Practice != "" {
+		t.Fatalf("wrong English feedback %+v %v", h, err)
 	}
 }
 

@@ -36,6 +36,10 @@ func (p *coachPanel) view(pal ExamPalette, fs float32, excerpt func() string, as
 			mode := coach.Mode(p.mode.Get())
 			p.target.Get()
 			e := &p.entries[mode]
+			if practice := p.training.Get(); practice != nil {
+				p.viewArguments(pal, fs, practice, ask)
+				return
+			}
 			gap := float32(12)
 			if mode == coach.Guided {
 				gap = 9
@@ -49,6 +53,9 @@ func (p *coachPanel) view(pal ExamPalette, fs float32, excerpt func() string, as
 					if mode == coach.Review && e.practicing.Get() && e.extra != nil {
 						p.viewFollowup(pal, fs, e, ask)
 						return
+					}
+					if mode == coach.Develop && p.task == 2 {
+						p.viewArgumentLink(pal, fs, p.currentArguments(), "")
 					}
 					p.viewInput(pal, fs, mode, e, excerpt)
 					ui.Dynamic(func() {
@@ -87,6 +94,7 @@ func (p *coachPanel) viewToolbar(pal ExamPalette, excerpt func() string) {
 	narrow := ui.NewMemo(func() bool { w := size.Get().Width; return w > 0 && w < 366 })
 	labels := []string{"本题练习", "组织语言", "展开思路", "检查句子"}
 	changed := func() {
+		p.leaveArguments()
 		mode := coach.Mode(p.mode.Peek())
 		if (mode == coach.Develop || mode == coach.Review) && p.entries[mode].text.Peek() == "" {
 			if text := excerpt(); text != "" {
@@ -193,7 +201,7 @@ func (p *coachPanel) viewActions(pal ExamPalette, ask coach.AskFunc, e *coachEnt
 			}
 			ui.Text(label).Style(s.FontSize(13), s.TextColor(pal.TextMuted))
 		default:
-			ui.PrimaryButton("获取提示").Key("w-coach-ask").OnClick(func() { e.request(ask, p.exercise()) })
+			ui.PrimaryButton("获取提示").Key("w-coach-ask").OnClick(func() { p.request(e, ask, p.exercise()) })
 			ui.Button("复制提问").Key("w-coach-copy").OnClick(p.copyPrompt)
 			ui.Text("只向 Codex 发送目标分、练习内容和勾选的资料").Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 		}

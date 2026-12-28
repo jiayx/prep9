@@ -23,17 +23,18 @@ const (
 )
 
 type Exercise struct {
-	Task     int      `json:"-"`
-	Mode     Mode     `json:"-"`
-	Band     float64  `json:"-"`
-	Topic    Topic    `json:"likelyType,omitempty"`
-	Text     string   `json:"learnerText"`
-	Question string   `json:"question,omitempty"`
-	Tables   string   `json:"tables,omitempty"`
-	Figures  *Figures `json:"-"`
-	Section  string   `json:"paragraph,omitempty"`
-	Skill    string   `json:"skillToPractise,omitempty"`
-	Intent   string   `json:"originalIdea,omitempty"`
+	Task     int          `json:"-"`
+	Mode     Mode         `json:"-"`
+	Step     ArgumentStep `json:"argumentStep,omitempty"`
+	Band     float64      `json:"-"`
+	Topic    Topic        `json:"likelyType,omitempty"`
+	Text     string       `json:"learnerText"`
+	Question string       `json:"question,omitempty"`
+	Tables   string       `json:"tables,omitempty"`
+	Figures  *Figures     `json:"-"`
+	Section  string       `json:"paragraph,omitempty"`
+	Skill    string       `json:"skillToPractise,omitempty"`
+	Intent   string       `json:"originalIdea,omitempty"`
 }
 
 type Hint struct {
@@ -57,8 +58,15 @@ func (e Exercise) Validate() error {
 		return errors.New("只有 Task 1 可以附带图表")
 	case e.Section != "" && (e.Mode != Review && e.Mode != Guided || !slices.Contains(roles(e.Task, true), e.Section)):
 		return errors.New("请先选择要练习的段落")
-	case e.Mode == Review && e.Section != "" && (e.Skill == "" || strings.TrimSpace(e.Intent) == ""):
+	case e.Step != "" && (e.Mode != Review || e.Task != 2 || e.Step != Reason && e.Step != Express ||
+		!strings.HasPrefix(e.Section, "Body ") || strings.TrimSpace(e.Question) == "" || e.Step == Reason && e.Intent != ""):
+		return errors.New("请先选择一段正文来练习")
+	case e.Mode == Review && e.Section != "" && (e.Skill == "" || e.Step == "" && strings.TrimSpace(e.Intent) == ""):
 		return errors.New("请先选择要练习的段落")
+	case e.Step == Reason && text == "":
+		return errors.New("先写下你的想法，几个中文短句就可以")
+	case e.Step == Express && !strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Latin, r) }):
+		return errors.New("先试着写一句英文，想补充思路可以回到中文练习")
 	case e.Mode == Review && e.Section != "" && text == "":
 		return errors.New("先写下这段的中文想法或英文试写")
 	case text == "" && ((e.Mode != Guided && e.Mode != Develop) || strings.TrimSpace(e.Question) == ""):
@@ -69,6 +77,8 @@ func (e Exercise) Validate() error {
 		return errors.New("题干太长，请取消附带题干后重试")
 	case utf8.RuneCountInString(e.Tables) > 12000:
 		return errors.New("表格太长，请关闭附带图表后重试")
+	case e.Step == Express && utf8.RuneCountInString(e.Intent) > MaxText:
+		return errors.New("中文思路超过 800 个字符，请精简或取消对照")
 	case e.Intent != "" && (e.Mode != Review || utf8.RuneCountInString(e.Intent) > MaxText):
 		return errors.New("请在「检查句子」中附带不超过 800 字的原意")
 	case e.Mode == Review && e.Section == "" && !strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Latin, r) }):
@@ -86,13 +96,20 @@ func (e Exercise) instructions() string {
 		goal = "帮我用一句英文表达这个想法。先确定要强调什么，指出主句的主语和核心动词，再决定次要信息放在哪里，简短解释原因。意思不清先追问。"
 	case Develop:
 		goal = "告诉我下一句可以补充什么，例如解释原因、举个例子或比较两组数据。用一句中文说明它和上一句的关系。还没有想法时就问一个具体问题，别替我选择立场。"
+		if e.Task == 2 {
+			goal = "先看上一句和设问，找出具体情形和结论之间缺的那一步。用一个中文问题引导我写下一句，说明为什么这样接。只用一条合适的思路，不罗列清单，不替我选立场。\n" + argumentBrief()
+		}
 	case Review:
+		if e.Step != "" {
+			goal = e.argumentInstructions()
+			break
+		}
 		if e.Section != "" {
 			goal = "这是 " + e.Section + " 的试写。只看这一段的任务，允许先写一句。看不到其他段落时，不要假设我在前文写过什么。若我写的是中文想法，先检查思路，再教我选英文主语、常用动词和信息顺序，不直接翻译整段。若是英文，先判断有没有写清本段要点，再看表达。只改最值得改的一处，已经清楚时肯定它，接着提示下一句，不强求复杂句。"
 			if e.Task == 1 {
 				goal += "有图时核对对象、单位、时态和变化幅度，区分终值、相对增幅和百分点。缺图时只核对所给信息，提醒我自行对照原图。"
 			} else {
-				goal += "检查与设问和本人立场的关系，正文着重看理由和例子能否支持观点，结论不增加新论点。"
+				goal += "检查与设问和本人立场的关系，正文着重看理由和例子能否支持观点。若从条件直接跳到结论，追问中间谁做了什么。结论不增加新论点。"
 			}
 			break
 		}
@@ -117,6 +134,9 @@ func (e Exercise) Prompt() string {
 			start = "Introduction"
 		}
 		flow = "先列出整篇的段落提纲。然后从 " + start + " 开始，每次只练一段，给一个可替换的句型、两个常用动词搭配和一句其他话题的例子。等我试写后，只改最值得改的一处，再进入下一段。"
+		if e.Task == 2 {
+			flow += "正文先给我一个起点或结论，等我用中文把中间的原因讲通，再教我写英文。最后换一道自拟题，练习同一条推理。"
+		}
 	} else if e.Section != "" {
 		flow = "只评价我正在练的这一段，最后给一个具体的下一步。"
 	}
@@ -132,7 +152,9 @@ func (e Exercise) Prompt() string {
 	}
 	if e.Intent != "" {
 		label := "【我的原意】"
-		if e.Section != "" {
+		if e.Step == Express {
+			label = "【我的中文思路】"
+		} else if e.Section != "" {
 			label = "【本段任务】"
 		}
 		parts = append(parts, label+"\n"+e.Intent)
@@ -146,14 +168,23 @@ func (e Exercise) Prompt() string {
 func (e Exercise) structuredPrompt() string {
 	raw, _ := json.Marshal(e)
 	if e.Mode == Guided {
-		return e.instructions() + "\n" + lessonOutput + "\n材料\n" + string(raw)
+		output := lessonOutput
+		if e.Task == 2 {
+			output += reasoningOutput
+		}
+		return e.instructions() + "\n" + output + "\n材料\n" + string(raw)
 	}
 	example := "不要提供完整示范句，example 和 practice 必须为空字符串。"
 	if e.Mode == Review {
 		example = "example 只用一个英文句子展示忠于原意的最小修改。原句无需修改时留空。" +
 			"practice 是一个可以用同样结构练习的中文句子，换个话题，不依赖原题，40 字以内，只给中文原意，不给提示或英文答案。"
 	}
-	if e.Section != "" {
+	if e.Step == Reason {
+		return e.instructions() + "\n按指定 JSON 返回。focus 用中文指出最关键的衔接，next 只提一个补全思路的问题或下一步建议。frame、example、practice 为空字符串，chunks 为空数组。\n练习材料\n" + string(raw)
+	}
+	if e.Step == Express {
+		example = "originalIdea 如有，是我主动附上的中文思路。example 最多给一个必要的英文修改，已经清楚时留空，practice 留空。"
+	} else if e.Section != "" {
 		example = "originalIdea 是练习任务。example 最多给一句英文的必要修改，只有中文想法或无需改动时留空。若仍有困难，practice 只写最值得再练的单项技能名称，限 20 字，例如「区分上升到和上升了」，不要含原句、题目、数字、人名或建议。正确时 practice 必须为空字符串。"
 	}
 	return e.instructions() + "\n" + example + "\n" +

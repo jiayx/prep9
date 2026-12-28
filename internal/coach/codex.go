@@ -45,10 +45,7 @@ func LocalCodex() AskFunc {
 
 type codexCLI string
 
-const lessonSchema = `{
-	"type":"object","additionalProperties":false,
-	"required":["title","thirdReason","paragraphs"],
-	"properties":{
+const lessonFields = `
 		"title":{"type":"string"},
 		"thirdReason":{"type":"string"},
 		"paragraphs":{"type":"array","minItems":4,"maxItems":5,"items":{
@@ -62,9 +59,40 @@ const lessonSchema = `{
 				"verbs":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":3},
 				"example":{"type":"string"}
 			}
-		}}
+		}}`
+
+const lessonSchema = `{
+	"type":"object","additionalProperties":false,
+	"required":["title","thirdReason","paragraphs"],
+	"properties":{` + lessonFields + `}
+}`
+
+func essaySchema() string {
+	names, _ := json.Marshal(chainNames())
+	return `{
+	"type":"object","additionalProperties":false,
+	"required":["title","thirdReason","paragraphs","reasoning"],
+	"properties":{` + lessonFields + `,
+		"reasoning":{"type":"object","additionalProperties":false,
+			"required":["reading","bodies"],
+			"properties":{
+				"reading":{"type":"string"},
+				"bodies":{"type":"array","minItems":2,"maxItems":3,"items":{
+					"type":"object","additionalProperties":false,
+					"required":["chain","fromResult","start","bridge","result"],
+					"properties":{
+						"chain":{"type":"string","enum":` + string(names) + `},
+						"fromResult":{"type":"boolean"},
+						"start":{"type":"string"},
+						"bridge":{"type":"string"},
+						"result":{"type":"string"}
+					}
+				}}
+			}
+		}
 	}
 }`
+}
 
 const schema = `{
 	"type":"object","additionalProperties":false,
@@ -99,6 +127,9 @@ func (cli codexCLI) ask(ctx context.Context, e Exercise) (Hint, error) {
 	format := schema
 	if e.Mode == Guided {
 		format = lessonSchema
+		if e.Task == 2 {
+			format = essaySchema()
+		}
 	}
 	if err := os.WriteFile(name, []byte(format), 0600); err != nil {
 		return Hint{}, errSetup
@@ -173,6 +204,9 @@ func decodeHint(raw []byte, e Exercise) (Hint, error) {
 		utf8.RuneCountInString(h.Frame) > 300 || utf8.RuneCountInString(h.Next) > 180 {
 		return Hint{}, errFormat
 	}
+	if e.Step == Reason {
+		return Hint{Focus: h.Focus, Next: h.Next}, nil
+	}
 	var chunks []string
 	for _, phrase := range h.Chunks {
 		if phrase = strings.TrimSpace(phrase); phrase != "" && utf8.RuneCountInString(phrase) <= 110 {
@@ -188,7 +222,7 @@ func decodeHint(raw []byte, e Exercise) (Hint, error) {
 		h.Example = ""
 	}
 	h.Practice = strings.TrimSpace(h.Practice)
-	if mode != Review || utf8.RuneCountInString(h.Practice) > 120 || strings.ContainsAny(h.Practice, "\r\n") {
+	if mode != Review || e.Step == Express || utf8.RuneCountInString(h.Practice) > 120 || strings.ContainsAny(h.Practice, "\r\n") {
 		h.Practice = ""
 	}
 	return h, nil

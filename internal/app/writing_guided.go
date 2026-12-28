@@ -54,6 +54,7 @@ func (p *coachPanel) viewGuided(pal ExamPalette, fs float32, e *coachEntry, exce
 			}
 			e.startRole.Set(paragraphs[i].Role)
 		})
+		p.viewArgumentLink(pal, fs, p.currentArguments(), active)
 		openings := p.outline.Openings(active, p.target.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 			coachText(openings.Tip, fs-2, pal.TextSecondary)
@@ -112,7 +113,7 @@ func (p *coachPanel) viewGuidedActions(pal ExamPalette, e *coachEntry, ask coach
 					if c != nil {
 						label = "重新生成练习"
 					}
-					ui.PrimaryButton(label).Key("w-lesson-generate").OnClick(func() { e.request(ask, p.exercise()) })
+					ui.PrimaryButton(label).Key("w-lesson-generate").OnClick(func() { p.request(e, ask, p.exercise()) })
 					ui.Button("复制提问").Key("w-coach-copy").OnClick(p.copyPrompt)
 				default:
 					ui.PrimaryButton("复制练习要求").Key("w-lesson-copy").OnClick(p.copyPrompt)
@@ -225,6 +226,7 @@ func (p *coachPanel) viewCourse(pal ExamPalette, fs float32, c *writingCourse, o
 			}
 		})
 		coachText(para.Task, fs-1, pal.Text)
+		p.viewArgumentLink(pal, fs, c.arguments, para.Role)
 		coachDetails("这段怎么开头", false, func() {
 			viewOpeningExamples(pal, fs, p.outline.Openings(para.Role, c.band), false)
 		})
@@ -272,7 +274,7 @@ func (p *coachPanel) viewAttempt(pal ExamPalette, fs float32, e *coachEntry, ask
 							x.Figures, x.Tables = p.figures, p.tables
 						}
 					}
-					e.request(ask, x)
+					p.request(e, ask, x)
 				})
 				if guided {
 					ui.Button("从正文选取").KeepFocus().Tooltip("没有选中文字时，取光标所在的一句").OnClick(func() {
