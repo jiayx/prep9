@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -235,15 +236,22 @@ func (a *App) viewSelectionPopover(pal ExamPalette, att *state.Attempt) {
 }
 
 func (a *App) viewAnnotatableText(pal ExamPalette, fs float32, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(pal, fs, pal.Text, false, "grow", containerID, text, att, nil)
+	a.viewAnnotatableCore(pal, fs, pal.Text, 0, "grow", containerID, text, att, nil)
+}
+
+func boldTextLength(text string, bold bool) int {
+	if bold {
+		return utf8.RuneCountInString(text)
+	}
+	return 0
 }
 
 func (a *App) viewAnnotatableBlock(pal ExamPalette, fs float32, fg style.Color, bold bool, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(pal, fs, fg, bold, "block", containerID, text, att, nil)
+	a.viewAnnotatableCore(pal, fs, fg, boldTextLength(text, bold), "block", containerID, text, att, nil)
 }
 
 func (a *App) viewAnnotatableTextStyled(pal ExamPalette, fs float32, fg style.Color, bold bool, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(pal, fs, fg, bold, "grow", containerID, text, att, nil)
+	a.viewAnnotatableCore(pal, fs, fg, boldTextLength(text, bold), "grow", containerID, text, att, nil)
 }
 
 func (a *App) collectAnnotatableState(containerID string, att *state.Attempt) (local []state.Annotation, selBg style.Color) {
@@ -261,15 +269,11 @@ func (a *App) collectAnnotatableState(containerID string, att *state.Attempt) (l
 	return local, selBg
 }
 
-func (a *App) viewAnnotatableCore(pal ExamPalette, fs float32, fg style.Color, bold bool, layoutMode, containerID, text string, att *state.Attempt, onPlainClick func()) {
+func (a *App) viewAnnotatableCore(pal ExamPalette, fs float32, fg style.Color, boldRunes int, layoutMode, containerID, text string, att *state.Attempt, onPlainClick func()) {
 	runes := []rune(text)
-	weight := 0
-	if bold {
-		weight = 700
-	}
 
 	local, selBg := a.collectAnnotatableState(containerID, att)
-	spans := buildInlineBlankSpans(text, nil, fs, fg, weight, 0, 0, 0, pal, local)
+	spans := buildInlineBlankSpans(text, nil, fs, fg, boldRunes, 0, 0, 0, pal, local)
 	box := ui.Box().Selectable()
 	switch layoutMode {
 	case "grow":
@@ -279,7 +283,7 @@ func (a *App) viewAnnotatableCore(pal ExamPalette, fs float32, fg style.Color, b
 	}
 	box.Children(func() {
 		el := ui.Spans(spans).Key("rt-"+containerID).Style(style.Width(style.Fill), style.FontSize(fs), style.LineHeight(1.8), style.SelectionColor(selBg))
-		a.wireAnnotatableElement(box, el, spans, runes, local, fs, weight, 1.8, containerID, onPlainClick)
+		a.wireAnnotatableElement(box, el, spans, runes, local, fs, 1.8, containerID, onPlainClick)
 	})
 }
 
@@ -289,9 +293,9 @@ func sanitizeObjectText(s string) string {
 
 // The selection scope and the layout both use rune offsets, including
 // one U+FFFC for each inline answer. Read the final range on release.
-func (a *App) wireAnnotatableElement(box, el ui.Element, spans []ui.Span, runes []rune, local []state.Annotation, fs float32, weight int, lineHeight float32, containerID string, onPlainClick func()) {
+func (a *App) wireAnnotatableElement(box, el ui.Element, spans []ui.Span, runes []rune, local []state.Annotation, fs float32, lineHeight float32, containerID string, onPlainClick func()) {
 	layoutAt := func(b ui.Rect) *ui.TextLayout {
-		return ui.ShapeRichText(spans, style.Of(style.Font(ui.Current().Theme().Font), style.FontSize(fs), style.FontWeight(style.Weight(weight)), style.LineHeight(lineHeight)), b.W)
+		return ui.ShapeRichText(spans, style.Of(style.Font(ui.Current().Theme().Font), style.FontSize(fs), style.LineHeight(lineHeight)), b.W)
 	}
 	ui.Watch(func() ui.RuneRange {
 		if !box.Selecting() {

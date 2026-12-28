@@ -1,12 +1,72 @@
 package app
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/state"
 )
+
+func TestTimelineEmphasisDoesNotChangeAnswersOrHighlights(t *testing.T) {
+	const date = "1911–1915"
+	g := pack.QuestionGroup{ID: "journey", NotesBlocks: []pack.NotesBlock{
+		{Heading: "Early years"},
+		{Heading: "{{7}} — returned home", HeadingBoldRunes: new(0), Bullets: []string{"She went to {{8}}."}},
+		{Heading: date + " — travelled abroad", HeadingBoldRunes: new(utf8.RuneCountInString(date))},
+		{Heading: "1920", HeadingBoldRunes: new(0)},
+	}}
+	pal := paletteFor(state.ContrastStandard)
+	want := map[string]string{
+		"journey-nh-0":   "Early years",
+		"journey-nh-1":   "",
+		"journey-nb-1-0": "",
+		"journey-nh-2":   date,
+		"journey-nh-3":   "",
+	}
+	forEachNoteLine(&g, func(key, line string, boldRunes int) {
+		expected, ok := want[key]
+		if !ok {
+			t.Fatalf("unexpected annotation anchor %q", key)
+		}
+		delete(want, key)
+		flat, questions, blanks := parseBlankTemplate(line)
+		var annotations []state.Annotation
+		if key == "journey-nh-2" {
+			// The same highlight crosses from the bold date to normal prose.
+			annotations = []state.Annotation{{StartOffset: 5, EndOffset: 21}}
+		}
+		spans := buildInlineBlankSpans(flat, blanks, 16, pal.Text, boldRunes, 130, 25, 6, pal, annotations)
+		var text, bold, highlighted strings.Builder
+		objects := 0
+		for _, span := range spans {
+			text.WriteString(span.Text)
+			if span.ObjectWidth > 0 {
+				objects++
+				continue
+			}
+			resolved := s.Resolve(span.Style)
+			if resolved.FontWeight() == s.Bold {
+				bold.WriteString(span.Text)
+			}
+			if resolved.Background() == pal.HighlightBg {
+				highlighted.WriteString(span.Text)
+			}
+		}
+		if text.String() != flat || objects != len(questions) || bold.String() != expected {
+			t.Fatalf("%s: text %q, inputs %d, bold %q, expected bold %q", key, text.String(), objects, bold.String(), expected)
+		}
+		if len(annotations) > 0 && highlighted.String() != string([]rune(flat)[5:21]) {
+			t.Fatalf("highlight moved or truncated: %q", highlighted.String())
+		}
+	})
+	if len(want) != 0 {
+		t.Fatalf("missing note rows: %v", want)
+	}
+}
 
 func TestParseBlankTemplate(t *testing.T) {
 	t.Run("plain text without blanks", func(t *testing.T) {

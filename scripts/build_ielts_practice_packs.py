@@ -425,15 +425,24 @@ def parse_notes(dom, title, qmap, qnums):
         heading, text = rows[i]
         i += 1
         # Some timelines put a year (or its blank) and its event into separate paragraphs.
-        if timeline and (years.fullmatch(text) or re.fullmatch(r"\{\{\d+\}\}", text)):
-            heading = True
+        # A block boundary does not make a plain paragraph a bold heading.
+        date_row = timeline and bool(years.fullmatch(text) or re.fullmatch(r"\{\{\d+\}\}", text))
+        bold_runes = None
+        if date_row:
+            if not heading:
+                bold_runes = 0
             if i < len(rows) and not rows[i][0] and "{{" not in rows[i][1] and not years.fullmatch(rows[i][1]):
+                if heading:
+                    bold_runes = 1 if text.startswith("{{") else len(text)
                 text += " — " + rows[i][1]
                 i += 1
-        if heading or not blocks:
-            blocks.append({"heading": text if heading else "", "bullets": []})
+        starts_block = heading or date_row
+        if starts_block or not blocks:
+            blocks.append({"heading": text if starts_block else "", "bullets": []})
         block = blocks[-1]
-        if not heading:
+        if bold_runes is not None:
+            block["headingBoldRunes"] = bold_runes
+        if not starts_block:
             block["bullets"].append(text)
         # One score slot can have a pair of text inputs in the same sentence.
         for token in dict.fromkeys(re.findall(r"\{\{(\d+)\}\}", text)):
@@ -442,7 +451,7 @@ def parse_notes(dom, title, qmap, qnums):
                 raise ValueError(f"duplicate input for Q{number}")
             label = format_blank_sentence(text, number)
             if not re.search(r"[A-Za-z]{3}", label):
-                if heading and i < len(rows):
+                if starts_block and i < len(rows):
                     label = format_blank_sentence(f"{text} — {rows[i][1]}", number)
                 else:
                     context = block["heading"] or title
@@ -1042,6 +1051,8 @@ def question_digest(reading, images):
         for group in passage["groups"]:
             group.pop("layout", None)
             group.pop("id", None)
+            for block in group.get("notesBlocks", []):
+                block.pop("headingBoldRunes", None)
             for q in group["questions"]:
                 q.pop("explanation", None)
                 if q["type"] == "match":

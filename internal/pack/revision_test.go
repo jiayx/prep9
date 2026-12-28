@@ -10,6 +10,26 @@ import (
 	"testing"
 )
 
+func TestTimelineEmphasisDoesNotChangeQuestionIdentity(t *testing.T) {
+	identify := func(block string) string {
+		t.Helper()
+		raw := []byte(`{"reading":{"passages":[{"groups":[{"notesBlocks":[` + block + `]}]}]}}`)
+		r, err := revisionFor(raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.QuestionsSHA256
+	}
+	original := identify(`{"heading":"1910 — moved"}`)
+	if original != identify(`{"heading":"1910 — moved","headingBoldRunes":0}`) ||
+		original != identify(`{"heading":"1910 — moved","headingBoldRunes":4}`) {
+		t.Fatal("font weight changed the question identity")
+	}
+	if original == identify(`{"heading":"1911 — moved","headingBoldRunes":4}`) {
+		t.Fatal("missed changed note text")
+	}
+}
+
 func TestRevisionComparison(t *testing.T) {
 	manifest := Manifest{
 		ID: "reading", Title: "Travel",

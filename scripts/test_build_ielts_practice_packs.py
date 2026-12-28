@@ -49,10 +49,31 @@ class ReadingPackTests(unittest.TestCase):
         self.assertEqual(g["layout"], "notes")
         self.assertEqual(g["instruction"], "Complete the notes. Write ONE WORD OR A NUMBER for each answer.")
         self.assertEqual(g["questions"][0]["prompt"], "_____ — moved to a coastal town")
-        self.assertEqual(g["notesBlocks"][1], {"heading": "{{7}} — moved to a coastal town",
+        self.assertNotIn("headingBoldRunes", g["notesBlocks"][0])
+        self.assertEqual(g["notesBlocks"][1], {"heading": "{{7}} — moved to a coastal town", "headingBoldRunes": 0,
                                                "bullets": ["Worked as a {{8}}."]})
         self.assertEqual(g["notesBlocks"][2]["heading"], "1910 — left the town")
         self.assertEqual(g["notesBlocks"][3]["heading"], "1911–1915 — travelled abroad")
+        self.assertEqual([row["headingBoldRunes"] for row in g["notesBlocks"][1:]], [0, 0, 0])
+
+    def test_timeline_keeps_only_explicit_emphasis(self):
+        html = """<h4>Questions 1–2</h4><p>Complete the notes.</p><h5>Early life</h5>
+        <p><strong>1911–1915</strong></p><p>travelled abroad</p>
+        <p>Worked in <input name="q1">.</p>
+        <p>1920</p><p>Studied <input name="q2">.</p>"""
+        g = self.group(html, {"q1": "Rome", "q2": "music"})
+        title, dated, plain = g["notesBlocks"]
+        self.assertNotIn("headingBoldRunes", title)
+        self.assertEqual(dated["heading"], "1911–1915 — travelled abroad")
+        self.assertEqual(dated["headingBoldRunes"], len("1911–1915"))
+        self.assertEqual(plain["heading"], "1920")
+        self.assertEqual(plain["headingBoldRunes"], 0)
+        reading = {"passages": [{"groups": [g]}]}
+        before = bank.question_digest(reading, {})
+        del plain["headingBoldRunes"]
+        self.assertEqual(before, bank.question_digest(reading, {}))
+        plain["heading"] = "1921"
+        self.assertNotEqual(before, bank.question_digest(reading, {}))
 
     def test_question_numbers_preserve_years_and_other_counts(self):
         self.assertEqual(bank.strip_question_number("1908 — returned home", 19), "1908 — returned home")

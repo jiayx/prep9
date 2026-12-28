@@ -157,8 +157,9 @@ type ReferenceItem struct {
 }
 
 type NotesBlock struct {
-	Heading string   `json:"heading,omitempty"`
-	Bullets []string `json:"bullets"`
+	Heading          string   `json:"heading,omitempty"`
+	HeadingBoldRunes *int     `json:"headingBoldRunes,omitempty"` // nil means a fully bold heading. Each input counts as one rune.
+	Bullets          []string `json:"bullets"`
 }
 
 type TableData struct {

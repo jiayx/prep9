@@ -111,6 +111,11 @@ func projectRevision(test []byte, files fileHashes, draft map[int]string) (Revis
 			}
 			delete(group, "layout")
 			delete(group, "id")
+			blocks, _ := group["notesBlocks"].([]any)
+			for _, item := range blocks {
+				block, _ := item.(map[string]any)
+				delete(block, "headingBoldRunes")
+			}
 			if draft != nil {
 				delete(group, "notesBlocks")
 				title, _ := group["title"].(string)

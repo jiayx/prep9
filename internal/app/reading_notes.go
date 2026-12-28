@@ -9,10 +9,14 @@ import (
 	"github.com/jiayx/prep9/internal/state"
 )
 
-func forEachNoteLine(g *pack.QuestionGroup, visit func(key, line string, heading bool)) {
+func forEachNoteLine(g *pack.QuestionGroup, visit func(key, line string, boldRunes int)) {
 	for bi, block := range g.NotesBlocks {
 		if block.Heading != "" {
-			visit(fmt.Sprintf("%s-nh-%d", g.ID, bi), block.Heading, true)
+			boldRunes := utf8.RuneCountInString(block.Heading)
+			if block.HeadingBoldRunes != nil {
+				boldRunes = *block.HeadingBoldRunes
+			}
+			visit(fmt.Sprintf("%s-nh-%d", g.ID, bi), block.Heading, boldRunes)
 		}
 		for li, text := range block.Bullets {
 			marker := "• "
@@ -22,7 +26,7 @@ func forEachNoteLine(g *pack.QuestionGroup, visit func(key, line string, heading
 					marker = ""
 				}
 			}
-			visit(fmt.Sprintf("%s-nb-%d-%d", g.ID, bi, li), marker+text, false)
+			visit(fmt.Sprintf("%s-nb-%d-%d", g.ID, bi, li), marker+text, 0)
 		}
 	}
 }
@@ -33,7 +37,7 @@ func forEachNoteLine(g *pack.QuestionGroup, visit func(key, line string, heading
 func alignReadingNotes(test *pack.IeltsTest, annotations []state.Annotation) {
 	for _, passage := range test.Reading.Passages {
 		for _, g := range passage.Groups {
-			forEachNoteLine(&g, func(key, line string, _ bool) {
+			forEachNoteLine(&g, func(key, line string, _ int) {
 				text, nums, _ := parseBlankTemplate(line)
 				for _, n := range nums {
 					fill := fmt.Sprintf("reading-p%d-fill-%d", passage.PartNumber, n)

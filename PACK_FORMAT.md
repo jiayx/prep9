@@ -76,6 +76,8 @@ Give each matching question its own `options` list. Put each labelled explanatio
 
 Use `layout` set to `notes` or `flowchart` with a `notesBlocks` array for structured reading notes. Each block has a `heading` and a list of `bullets`. Keep unnumbered lines in order. Place a marker such as `{{7}}` in the heading or bullet where the answer belongs, directly beside its context. Keep the corresponding question in `questions` for grading.
 
+The optional `headingBoldRunes` sets how many Unicode code points at the start of a block heading appear in bold. Count each inline answer as one character. Omit the field for a bold title, use `0` for an ordinary timeline entry, or use `9` to emphasize only the date in `1911–1915 — travelled abroad`. This presentation field affects `contentSha256` only. It leaves the question identity and annotation offsets unchanged.
+
 ### `manifest.json`
 ```json
 {

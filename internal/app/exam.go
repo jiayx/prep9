@@ -581,8 +581,8 @@ func (a *App) viewQuestionGroup(
 		renderQuestions := func() {
 			if len(g.NotesBlocks) > 0 {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(10)).Children(func() {
-					forEachNoteLine(g, func(key, line string, heading bool) {
-						a.viewRichBlankLine(pal, fs, key, line, heading, answers, att)
+					forEachNoteLine(g, func(key, line string, boldRunes int) {
+						a.viewRichBlankLine(pal, fs, key, line, boldRunes, answers, att)
 					})
 				})
 				return
@@ -599,7 +599,7 @@ func (a *App) viewQuestionGroup(
 						ui.Row().Key(fmt.Sprintf("%s-tr-%d", g.ID, ri)).Style(style.BorderColor(pal.Border), style.Padding(8, 10), style.Gap(12), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 							for ci, cell := range row {
 								ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-									a.viewRichBlankLine(pal, fs-0.5, fmt.Sprintf("%s-td-%d-%d", g.ID, ri, ci), cell, false, answers, att)
+									a.viewRichBlankLine(pal, fs-0.5, fmt.Sprintf("%s-td-%d-%d", g.ID, ri, ci), cell, 0, answers, att)
 								})
 							}
 						})
@@ -737,19 +737,29 @@ func buildInlineBlankSpans(
 	blankRunes map[int]int,
 	fs float32,
 	fg style.Color,
-	weight int,
+	boldRunes int,
 	objW, objH, objD float32,
 	pal ExamPalette,
 	local []state.Annotation,
-
 ) []ui.Span {
 	runes := []rune(flatText)
 	nRunes := len(runes)
-	if len(blankRunes) == 0 && len(local) == 0 {
-		return []ui.Span{{Text: flatText, Style: style.Of(style.FontSize(fs), style.TextColor(fg), style.FontWeight(style.Weight(weight)))}}
+	textSpan := func(text string, start int) ui.Span {
+		weight := style.Weight(0)
+		if start < boldRunes {
+			weight = style.Bold
+		}
+		return ui.Span{Text: text, Style: style.Of(style.FontSize(fs), style.TextColor(fg), style.FontWeight(weight))}
+	}
+	splitWeight := boldRunes > 0 && boldRunes < nRunes
+	if len(blankRunes) == 0 && len(local) == 0 && !splitWeight {
+		return []ui.Span{textSpan(flatText, 0)}
 	}
 
 	ptSet := map[int]struct{}{0: {}, nRunes: {}}
+	if splitWeight {
+		ptSet[boldRunes] = struct{}{}
+	}
 	for rIdx := range blankRunes {
 		if rIdx >= 0 && rIdx < nRunes {
 			ptSet[rIdx] = struct{}{}
@@ -798,7 +808,7 @@ func buildInlineBlankSpans(
 				}
 			}
 		}
-		sp := ui.Span{Text: string(runes[s:e]), Style: style.Of(style.FontSize(fs), style.TextColor(fg), style.FontWeight(style.Weight(weight)))}
+		sp := textSpan(string(runes[s:e]), s)
 		if count > 0 {
 			bg, fg := pal.HighlightBg, pal.HighlightFg
 			if count > 1 {
@@ -817,21 +827,17 @@ func (a *App) viewRichBlankLine(
 	pal ExamPalette,
 	fs float32,
 	keyPrefix, tmpl string,
-	bold bool,
+	boldRunes int,
 	answers map[int]string,
 	att *state.Attempt,
 ) {
 	if !blankTokenRe.MatchString(tmpl) {
-		a.viewAnnotatableBlock(pal, fs, pal.Text, bold, keyPrefix+"-s0", tmpl, att)
+		a.viewAnnotatableCore(pal, fs, pal.Text, boldRunes, "block", keyPrefix+"-s0", tmpl, att, nil)
 		return
 	}
 
 	flatText, qNums, blankRunes := parseBlankTemplate(tmpl)
 	runes := []rune(flatText)
-	weight := 0
-	if bold {
-		weight = 700
-	}
 
 	const hPad = float32(4)
 	const blankLineH = float32(2.05)
@@ -844,7 +850,7 @@ func (a *App) viewRichBlankLine(
 	objH := inputH - objD
 
 	local, selBg := a.collectAnnotatableState(keyPrefix, att)
-	spans := buildInlineBlankSpans(flatText, blankRunes, fs, pal.Text, weight, objW, objH, objD, pal, local)
+	spans := buildInlineBlankSpans(flatText, blankRunes, fs, pal.Text, boldRunes, objW, objH, objD, pal, local)
 
 	box.Selectable().Children(func() {
 		rt := ui.RichText(func() {
@@ -887,7 +893,7 @@ func (a *App) viewRichBlankLine(
 					})
 			}
 		}).Key("rt-"+keyPrefix).Style(style.FontSize(fs), style.LineHeight(blankLineH), style.Width(style.Fill), style.SelectionColor(selBg))
-		a.wireAnnotatableElement(box, rt, spans, runes, local, fs, weight, blankLineH, keyPrefix, nil)
+		a.wireAnnotatableElement(box, rt, spans, runes, local, fs, blankLineH, keyPrefix, nil)
 	})
 }
 
@@ -927,7 +933,7 @@ func (a *App) viewSingleQuestion(
 
 			if q.Type == "fill" && blankPlaceholderRe.MatchString(q.Prompt) {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
+					a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), 0, answers, att)
 				})
 			} else {
 				a.viewAnnotatableTextStyled(pal, fs, pal.Text, false, fmt.Sprintf("%s-qp-%d", prefix, q.Number), q.Prompt, att)
@@ -992,7 +998,7 @@ func (a *App) viewSingleQuestion(
 							ui.Radio(selVal, optVal, optVal).Key(fmt.Sprintf("mrad-%d-%s", q.Number, optVal)).Style(style.FontSize(fs), style.TextColor(fg), style.NoShrink(true)).OnChange(func() {
 								selectThis()
 							})
-							a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
+							a.viewAnnotatableCore(pal, fs, fg, 0, "grow", fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
 						})
 					}
 				})
@@ -1040,7 +1046,7 @@ func (a *App) viewSingleQuestion(
 								}
 								toggleThis(value.Peek())
 							})
-							a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
+							a.viewAnnotatableCore(pal, fs, fg, 0, "grow", fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
 								toggleThis(!curSet[optVal])
 							})
 						})
@@ -1230,7 +1236,7 @@ func (a *App) viewSharedMultiGroup(
 						}
 						toggleThis(value.Peek())
 					})
-					a.viewAnnotatableCore(pal, fs, fg, false, "grow", fmt.Sprintf("%s-smopt-%s-%s", prefix, g.ID, optVal), cleanLabel, att, func() {
+					a.viewAnnotatableCore(pal, fs, fg, 0, "grow", fmt.Sprintf("%s-smopt-%s-%s", prefix, g.ID, optVal), cleanLabel, att, func() {
 						toggleThis(!curSet[optVal])
 					})
 				})
