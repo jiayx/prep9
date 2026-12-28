@@ -387,30 +387,25 @@ func collectImageURLs(single string, multi []string) []string {
 // target column width and opens a fullscreen zoom lightbox when clicked.
 func (a *App) viewPackImage(pal ExamPalette, imgURL string) {
 	img := a.loadPackImage(a.ActiveTest.ID, imgURL)
+	iw, ih := ui.ImageSize(img)
 	box := ui.Column().Key("pimg-"+imgURL).Style(style.Width(style.Fill), style.Padding(8), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(4))
-	if img != nil {
-		box.Style(style.Cursor(style.CursorPointer))
-	}
-	box.Children(func() {
-		if img == nil {
+	if iw <= 0 || ih <= 0 {
+		box.Children(func() {
 			ui.Text("Diagram: "+imgURL).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
-			return
-		}
-		iw, ih := ui.ImageSize(img)
-		size := box.Size()
-		ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(func() float32 {
-			if w := size.Get().Width - 18; w > 0 && iw > 0 && ih > 0 {
-				return min(960, max(180, w*ih/iw))
-			}
-			return 420
-		}))
+		})
+		return
+	}
+	box.Style(style.Cursor(style.CursorPointer))
+	box.Children(func() {
+		ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(
+			style.Width(style.Fill), style.Height(style.Auto), style.AspectRatio(iw/ih),
+			style.MinHeight(180), style.MaxHeight(960),
+		)
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
 			ui.Text("Click to zoom ⤢").Style(style.FontSize(11), style.TextColor(style.Hex("#94a3b8")), style.Hover(style.TextColor(style.Hex("#2563eb"))))
 		})
 	})
-	if img != nil {
-		box.OnClick(func() { a.LightboxImageURL = imgURL; a.page.Notify() })
-	}
+	box.OnClick(func() { a.LightboxImageURL = imgURL; a.page.Notify() })
 }
 
 func (a *App) viewImageLightbox() {

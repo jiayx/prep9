@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -10,6 +11,45 @@ import (
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/state"
 )
+
+func TestPackImageFirstFrame(t *testing.T) {
+	const path = "chart.png"
+	a := &App{Packs: &pack.Manager{}, ActiveTest: &pack.IeltsTest{ID: "sample"}}
+	a.imgCache = map[string]ui.ImageSource{
+		a.Packs.ResolveAsset(a.ActiveTest.ID, path): ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 40, 60))),
+	}
+	screen := ui.NewTester(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.viewPackImage(paletteFor(state.ContrastStandard), path)
+		})
+	}, 400, 800)
+	defer screen.Close()
+
+	// The zoom link sits immediately below the picture, even when scrolled out of view.
+	zoomY := func() float32 {
+		t.Helper()
+		first, ok := screen.Find("Click to zoom ⤢")
+		if !ok {
+			t.Fatal("missing diagram zoom link")
+		}
+		screen.Frame()
+		if next, ok := screen.Find("Click to zoom ⤢"); !ok || next != first {
+			t.Fatalf("diagram shifted after layout: %v -> %v", first, next)
+		}
+		return first.Y
+	}
+	initial := zoomY()
+	screen.Resize(520, 800)
+	if delta := zoomY() - initial; delta != 180 {
+		t.Fatalf("a 2:3 diagram should grow 180 units when widened by 120, got %v", delta)
+	}
+	screen.Resize(120, 800)
+	small := zoomY()
+	screen.Resize(800, 800)
+	if delta := zoomY() - small; delta != 960-180 {
+		t.Fatalf("diagram height limits changed, got a range of %v", delta)
+	}
+}
 
 func TestTimelineEmphasisDoesNotChangeAnswersOrHighlights(t *testing.T) {
 	const date = "1911–1915"
