@@ -39,6 +39,7 @@ jobs:
         run: node --test scripts/test_web_pwa.mjs
 
       - name: Sync public reading packs for same-origin Pack Store
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -47,7 +48,8 @@ jobs:
             --repo "${{ github.repository }}" \
             -D build/web/packs \
             --clobber
-          ls build/web/packs | wc -l
+          cd build/web/packs
+          jq -er '.packs[] | "\(.sha256)  \(.downloadUrl)"' catalog.json | sha256sum --quiet -c -
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

@@ -581,14 +581,9 @@ func (a *App) viewQuestionGroup(
 		renderQuestions := func() {
 			if len(g.NotesBlocks) > 0 {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Background(pal.SurfaceAlt), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(10)).Children(func() {
-					for bi, blk := range g.NotesBlocks {
-						if blk.Heading != "" {
-							a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-nh-%d", g.ID, bi), blk.Heading, true, answers, att)
-						}
-						for li, b := range blk.Bullets {
-							a.viewRichBlankLine(pal, fs, fmt.Sprintf("%s-nb-%d-%d", g.ID, bi, li), "• "+b, false, answers, att)
-						}
-					}
+					forEachNoteLine(g, func(key, line string, heading bool) {
+						a.viewRichBlankLine(pal, fs, key, line, heading, answers, att)
+					})
 				})
 				return
 			}
@@ -860,13 +855,31 @@ func (a *App) viewRichBlankLine(
 					continue
 				}
 				qNum := qNums[i]
+				slot := 0
+				slots := 0
+				for j, n := range qNums {
+					if n == qNum {
+						slots++
+						if j < i {
+							slot++
+						}
+					}
+				}
 				i++
-				val := ui.NewSignal(answers[qNum])
+				key := fmt.Sprintf("%s-q%d", keyPrefix, qNum)
+				if slot > 0 {
+					key += fmt.Sprintf("-%d", slot)
+				}
+				val := ui.NewSignal(scoring.BlankValue(answers[qNum], slot, slots))
 				// The wide line spacing is for the surrounding paragraph. An
 				// inline input inherits it unless it sets its own line height.
-				ui.TextInput(val).Placeholder(strconv.Itoa(qNum)).Key(fmt.Sprintf("%s-q%d", keyPrefix, qNum)).
+				ui.TextInput(val).Placeholder(strconv.Itoa(qNum)).Key(key).
 					Style(style.FontSize(fs-0.5), style.LineHeight(1.2), style.Padding(2, 8), style.Margin(0, hPad), style.Width(inputW), style.MaxWidth(style.Fill), style.Height(inputH)).
-					OnChange(func() { answers[qNum] = val.Peek(); a.ActiveQuestion = qNum; a.saveAttempt(att) }).
+					OnChange(func() {
+						answers[qNum] = scoring.SetBlankValue(answers[qNum], slot, slots, val.Peek())
+						a.ActiveQuestion = qNum
+						a.saveAttempt(att)
+					}).
 					OnFocus(func(in bool) {
 						if in {
 							a.focusQuestion(qNum)
@@ -1485,7 +1498,10 @@ func (a *App) viewConfirmSubmit(pal ExamPalette, att *state.Attempt) {
 					a.ConfirmSubmit = false
 					a.ExamPaused = false
 					a.saveAttempt(att)
-					a.RecordPracticeSubmission(a.ActiveSection)
+					if !a.RecordPracticeSubmission(a.ActiveSection) {
+						a.page.Notify()
+						return
+					}
 					if isFinal {
 						a.startReview(a.ActiveSection)
 						return

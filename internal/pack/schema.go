@@ -15,6 +15,7 @@ type Catalog struct {
 
 // CatalogEntry describes a single downloadable .zip pack in a catalog.
 type CatalogEntry struct {
+	Revision
 	ID          string            `json:"id"`
 	Kind        string            `json:"kind"` // "full-test" | "reading-pack" | "listening-pack"
 	Book        string            `json:"book"`
@@ -31,6 +32,7 @@ type CatalogEntry struct {
 
 // Manifest is stored at the root of every .zip pack as manifest.json.
 type Manifest struct {
+	Revision
 	SchemaVersion int               `json:"schemaVersion"`
 	ID            string            `json:"id"`
 	Kind          string            `json:"kind"`
@@ -46,6 +48,7 @@ type Manifest struct {
 // InstalledPack represents a pack extracted into local app storage.
 type InstalledPack struct {
 	Manifest       Manifest
+	ZipSHA256      string
 	Dir            string
 	SizeOnDisk     int64
 	InstalledAt    time.Time

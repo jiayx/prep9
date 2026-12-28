@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -37,18 +38,21 @@ type Manager struct {
 	HTTPClient *http.Client
 	db         js.Value
 
-	mu    sync.RWMutex
-	packs map[string]idbPackRecord
-	files map[string]js.Value // key "<packID>/<relPath>" -> JS Uint8Array
+	mu      sync.RWMutex
+	writeMu sync.Mutex
+	packs   map[string]idbPackRecord
+	files   map[string]js.Value // key "<packID>/<relPath>" -> JS Uint8Array
 }
 
 type idbPackRecord struct {
 	Manifest       Manifest     `json:"manifest"`
+	ZipSHA256      string       `json:"zipSha256,omitempty"`
 	SizeOnDisk     int64        `json:"sizeOnDisk"`
 	InstalledAt    time.Time    `json:"installedAt"`
 	ListeningQNums map[int]bool `json:"listeningQNums,omitempty"`
 	ReadingQNums   map[int]bool `json:"readingQNums,omitempty"`
 	FileKeys       []string     `json:"fileKeys,omitempty"`
+	Preserved      bool         `json:"-"` // Reconstructed from saved submissions on startup.
 }
 
 func NewManager(_ string) (*Manager, error) {
@@ -206,6 +210,36 @@ func (m *Manager) hydrateFromIDB() error {
 			m.files[k] = fVals[i]
 		}
 	}
+nextPack:
+	for id, rec := range m.packs {
+		if rec.Manifest.ContentSHA256 != "" && rec.Manifest.QuestionsSHA256 != "" {
+			continue
+		}
+		hashes := fileHashes{}
+		var test []byte
+		for _, fk := range rec.FileKeys {
+			rel := strings.TrimPrefix(fk, id+"/")
+			if rel == "manifest.json" || strings.HasPrefix(rel, ".") {
+				continue
+			}
+			raw, err := bytesFromIDB(m.files[fk])
+			if err != nil {
+				delete(m.packs, id)
+				continue nextPack
+			}
+			if rel == "test.json" {
+				test = raw
+			}
+			hashes[rel] = sha256.Sum256(raw)
+		}
+		rev, err := revisionFor(test, hashes)
+		if err != nil {
+			delete(m.packs, id)
+			continue
+		}
+		rec.Manifest.Revision = rev
+		m.packs[id] = rec
+	}
 	return nil
 }
 
@@ -217,6 +251,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 	for _, rec := range m.packs {
 		out = append(out, InstalledPack{
 			Manifest:       rec.Manifest,
+			ZipSHA256:      rec.ZipSHA256,
 			Dir:            "idb://" + sanitizeID(rec.Manifest.ID),
 			SizeOnDisk:     rec.SizeOnDisk,
 			InstalledAt:    rec.InstalledAt.Local(),
@@ -229,7 +264,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 }
 
 func (m *Manager) ResolveAsset(packID, relPath string) string {
-	return sanitizeID(packID) + "/" + cleanAssetRelPath(relPath)
+	return assetID(packID) + "/" + cleanAssetRelPath(relPath)
 }
 
 func (m *Manager) ReadAssetBytes(packID, relPath string) ([]byte, error) {
@@ -240,37 +275,128 @@ func (m *Manager) ReadAssetBytes(packID, relPath string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: %w", key, fs.ErrNotExist)
 	}
-	u8 := js.Global().Get("Uint8Array").New(val)
+	return bytesFromIDB(val)
+}
+
+func bytesFromIDB(u8 js.Value) ([]byte, error) {
+	if u8.IsUndefined() || u8.IsNull() {
+		return nil, fs.ErrNotExist
+	}
 	buf := make([]byte, u8.Get("byteLength").Int())
 	js.CopyBytesToGo(buf, u8)
 	return buf, nil
 }
 
-func (m *Manager) RemovePack(packID string) error {
-	id := sanitizeID(packID)
-	if id == "" {
+// Pin the live files instead of duplicating audio in IndexedDB. replacePack
+// moves pinned files into the archive in the same transaction as an update.
+func (m *Manager) Preserve(p InstalledPack) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.packs[p.Manifest.ID]
+	if !ok || rec.Manifest.ContentSHA256 != p.Manifest.ContentSHA256 {
+		return errors.New("pack changed during submission")
+	}
+	if rec.Preserved {
+		return nil
+	}
+	rec.Preserved = true
+	m.packs[p.Manifest.ID] = rec
+	return nil
+}
+
+func (m *Manager) ForgetRevision(hash string) error {
+	key := ArchiveID(hash)
+	if key == "" {
+		return errors.New("invalid revision")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, rec := range m.packs {
+		if rec.Manifest.ContentSHA256 == hash {
+			rec.Preserved = false
+			m.packs[id] = rec
+		}
+	}
+	store := m.db.Call("transaction", idbStoreFiles, "readwrite").Call("objectStore", idbStoreFiles)
+	for k := range m.files {
+		if strings.HasPrefix(k, key+"/") {
+			store.Call("delete", k)
+			delete(m.files, k)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) RemovePack(id string) error {
+	if id == "" || id != sanitizeID(id) {
 		return errors.New("invalid pack id")
 	}
+	return m.replacePack(id, nil, nil)
+}
 
-	m.mu.Lock()
-	var oldKeys []string
-	if rec, ok := m.packs[id]; ok {
-		oldKeys = rec.FileKeys
-		for _, fk := range oldKeys {
-			delete(m.files, fk)
+// Run on the download/import goroutine, never in a browser event callback.
+// Do not publish the new in-memory library until IndexedDB has committed.
+func (m *Manager) replacePack(id string, next *idbPackRecord, files map[string]js.Value) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	m.mu.RLock()
+	prev := m.packs[id]
+	archive := map[string]js.Value{}
+	if prev.Preserved {
+		if next != nil && next.Manifest.ContentSHA256 == prev.Manifest.ContentSHA256 {
+			next.Preserved = true
+		} else {
+			prefix := ArchiveID(prev.Manifest.ContentSHA256) + "/"
+			for _, k := range prev.FileKeys {
+				archive[prefix+strings.TrimPrefix(k, id+"/")] = m.files[k]
+			}
 		}
-		delete(m.packs, id)
 	}
-	m.mu.Unlock()
-
-	// Persist deletion asynchronously to IndexedDB (fire-and-forget, never blocks UI).
+	m.mu.RUnlock()
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
 	stores := js.Global().Get("Array").New(idbStorePacks, idbStoreFiles)
 	tx := m.db.Call("transaction", stores, "readwrite")
-	tx.Call("objectStore", idbStorePacks).Call("delete", id)
-	fileStore := tx.Call("objectStore", idbStoreFiles)
-	for _, fk := range oldKeys {
-		fileStore.Call("delete", fk)
+	done := make(chan error, 1)
+	complete := js.FuncOf(func(_ js.Value, _ []js.Value) any { done <- nil; return nil })
+	abort := js.FuncOf(func(_ js.Value, _ []js.Value) any { done <- fmt.Errorf("saving pack: %v", tx.Get("error")); return nil })
+	defer complete.Release()
+	defer abort.Release()
+	tx.Set("oncomplete", complete)
+	tx.Set("onabort", abort)
+	store := tx.Call("objectStore", idbStorePacks)
+	if next == nil {
+		store.Call("delete", id)
+	} else {
+		store.Call("put", string(raw), id)
 	}
+	fs := tx.Call("objectStore", idbStoreFiles)
+	for _, k := range prev.FileKeys {
+		fs.Call("delete", k)
+	}
+	for k, v := range archive {
+		fs.Call("put", v, k)
+	}
+	for k, v := range files {
+		fs.Call("put", v, k)
+	}
+	if err := <-done; err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, k := range prev.FileKeys {
+		delete(m.files, k)
+	}
+	if next == nil {
+		delete(m.packs, id)
+	} else {
+		m.packs[id] = *next
+	}
+	maps.Copy(m.files, archive)
+	maps.Copy(m.files, files)
 	return nil
 }
 
@@ -347,13 +473,15 @@ func (m *Manager) DownloadAndInstall(
 	if err != nil {
 		return nil, fmt.Errorf("open zip: %w", err)
 	}
-	return m.installZip(zr)
+	entry.SHA256 = hex.EncodeToString(hasher.Sum(nil))
+	return m.installZip(zr, entry)
 }
 
-func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
+func (m *Manager) installZip(zr *zip.Reader, expected CatalogEntry) (*InstalledPack, error) {
 	var manifest *Manifest
 	var testRaw []byte
 	files := map[string][]byte{}
+	hashes := fileHashes{}
 	var totalSize int64
 
 	for _, f := range zr.File {
@@ -365,6 +493,9 @@ func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 			return nil, fmt.Errorf("unsafe zip entry: %s", f.Name)
 		}
 		rel = strings.TrimPrefix(rel, "./")
+		if _, dup := files[rel]; dup {
+			return nil, fmt.Errorf("duplicate zip entry: %s", rel)
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, err
@@ -384,6 +515,9 @@ func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 			testRaw = raw
 		}
 		files[rel] = raw
+		if rel != "manifest.json" && !strings.HasPrefix(rel, ".") {
+			hashes[rel] = sha256.Sum256(raw)
+		}
 		totalSize += int64(len(raw))
 	}
 
@@ -392,6 +526,15 @@ func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 	}
 	if len(testRaw) == 0 {
 		return nil, errors.New("invalid pack: missing test.json")
+	}
+
+	if err := verifyPack(manifest, testRaw, hashes, expected, func() ([]byte, error) {
+		if raw, ok := files["timings.json"]; ok {
+			return raw, nil
+		}
+		return nil, fs.ErrNotExist
+	}); err != nil {
+		return nil, err
 	}
 
 	id := sanitizeID(manifest.ID)
@@ -411,45 +554,20 @@ func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
 
 	rec := idbPackRecord{
 		Manifest:       *manifest,
+		ZipSHA256:      expected.SHA256,
 		SizeOnDisk:     totalSize,
 		InstalledAt:    now,
 		ListeningQNums: lNums,
 		ReadingQNums:   rNums,
 		FileKeys:       fileKeys,
 	}
-	recJSON, err := json.Marshal(rec)
-	if err != nil {
+	if err := m.replacePack(id, &rec, jsFiles); err != nil {
 		return nil, err
-	}
-
-	m.mu.Lock()
-	var staleKeys []string
-	if prev, ok := m.packs[id]; ok {
-		staleKeys = prev.FileKeys
-		for _, fk := range staleKeys {
-			delete(m.files, fk)
-		}
-	}
-	m.packs[id] = rec
-	for fk, u8 := range jsFiles {
-		m.files[fk] = u8
-	}
-	m.mu.Unlock()
-
-	// Persist to IndexedDB asynchronously (never blocks UI event loop).
-	stores := js.Global().Get("Array").New(idbStorePacks, idbStoreFiles)
-	tx := m.db.Call("transaction", stores, "readwrite")
-	tx.Call("objectStore", idbStorePacks).Call("put", string(recJSON), id)
-	fileStore := tx.Call("objectStore", idbStoreFiles)
-	for _, fk := range staleKeys {
-		fileStore.Call("delete", fk)
-	}
-	for fk, u8 := range jsFiles {
-		fileStore.Call("put", u8, fk)
 	}
 
 	return &InstalledPack{
 		Manifest:       *manifest,
+		ZipSHA256:      expected.SHA256,
 		Dir:            "idb://" + id,
 		SizeOnDisk:     totalSize,
 		InstalledAt:    now,

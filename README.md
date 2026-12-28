@@ -92,6 +92,10 @@ Prep9 lets you manage your own test library in two ways:
 >   https://jiayx.github.io/prep9/packs/catalog.json
 >   ```
 
+The public reading catalog refreshes from upstream on Mondays at 03:00 UTC. **Pack Store** shows the generation time in your time zone. Open **Updates** to see **Questions changed** or **Details changed** (such as explanations and tags). Install an update individually or filter the list and confirm a batch. Installed packs only change when you choose to update. **Test Library** lets you filter passages by high, medium or low frequency.
+
+After submission, **History** keeps the original exercise, responses, marks and annotations. Compatible drafts carry over. When the questions or answer key change substantially, the previous draft stays with its edition. Older records with no recoverable answer sheet show the score only. JSON backups include saved responses. Pack files and media stay on the device, so reviewing on another device requires the matching pack version.
+
 ### Option 2: Import a Local `.zip` Pack
 - Drag and drop any `.zip` / `.ielts` pack directly onto the Prep9 window, or
 - Click **+ Import .zip** in **Test Library** to pick a file.

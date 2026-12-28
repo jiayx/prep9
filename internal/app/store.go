@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,17 +18,30 @@ var (
 	partTagRe   = regexp.MustCompile(`(?i)^P[1-4]$`)
 )
 
-// entryFacets returns the generic filterable key-value facets of a catalog entry.
-// It reads entry.Facets directly and falls back to deriving Part / Month / Frequency from Tags
-// so existing catalogs without an explicit facets map still work seamlessly.
-func entryFacets(e pack.CatalogEntry) map[string]string {
-	out := make(map[string]string, len(e.Facets)+3)
-	for k, v := range e.Facets {
+func frequencyLabel(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "高频", "high":
+		return "高频"
+	case "中频", "medium":
+		return "中频"
+	case "低频", "low":
+		return "低频"
+	}
+	return ""
+}
+
+// The upstream ID is permanent even when a passage changes frequency.
+func packFacets(facets map[string]string, tags []string) map[string]string {
+	out := make(map[string]string, len(facets)+3)
+	for k, v := range facets {
 		if ks, vs := strings.TrimSpace(k), strings.TrimSpace(v); ks != "" && vs != "" {
+			if label := frequencyLabel(vs); ks == "Frequency" && label != "" {
+				vs = label
+			}
 			out[ks] = vs
 		}
 	}
-	for _, raw := range e.Tags {
+	for _, raw := range tags {
 		t := strings.TrimSpace(raw)
 		if t == "" {
 			continue
@@ -39,24 +54,89 @@ func entryFacets(e pack.CatalogEntry) map[string]string {
 			out["Month"] = t
 			continue
 		}
-		if _, ok := out["Frequency"]; !ok {
-			switch strings.ToLower(t) {
-			case "高频", "high":
-				out["Frequency"] = "高频"
-			case "中频", "medium":
-				out["Frequency"] = "中频"
-			case "低频", "low":
-				out["Frequency"] = "低频"
-			}
+		if label := frequencyLabel(t); label != "" && out["Frequency"] == "" {
+			out["Frequency"] = label
 		}
 	}
 	return out
+}
+
+func entryFacets(e pack.CatalogEntry) map[string]string {
+	return packFacets(e.Facets, e.Tags)
+}
+
+func catalogTime(raw string) string {
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	return "Generated " + t.Local().Format("2006-01-02 15:04")
+}
+
+func (a *App) updateCount() int {
+	changed := map[string]bool{}
+	for _, u := range a.State.CatalogURLs {
+		if cat := a.Catalogs[u]; cat != nil {
+			for _, e := range cat.Packs {
+				if p := a.InstalledByID(e.ID); p != nil && p.Compare(e) != pack.Unchanged {
+					changed[e.ID] = true
+				}
+			}
+		}
+	}
+	return len(changed)
 }
 
 type storeListItem struct {
 	SourceURL  string
 	SourceName string
 	Entry      pack.CatalogEntry
+	Change     pack.Change
+}
+
+// Only the filtered, explicitly selected updates are included. Keep the old
+// pack on each failed install and refresh the library once after the batch.
+func (a *App) updateShown(items []storeListItem) {
+	if a.packChanges != 0 {
+		a.ShowToast("Wait for the current download to finish.", false)
+		return
+	}
+	var entries []pack.CatalogEntry
+	seen := map[string]bool{}
+	for _, item := range items {
+		e := item.Entry
+		if local := a.InstalledByID(e.ID); local == nil || local.Compare(e) == pack.Unchanged {
+			continue
+		}
+		if seen[e.ID] {
+			a.ShowToast("Select one source to resolve duplicate pack IDs.", false)
+			return
+		}
+		seen[e.ID] = true
+		entries = append(entries, e)
+	}
+	if len(entries) == 0 {
+		return
+	}
+	for _, e := range entries {
+		a.rememberDrafts(e.ID)
+	}
+	a.updateBatch = len(entries)
+	a.page.Notify()
+	a.changePack(func() (string, error) {
+		var firstErr error
+		count := 0
+		for _, e := range entries {
+			if _, err := a.Packs.DownloadAndInstall(context.Background(), e, nil); err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("%s: %w", e.Title, err)
+				}
+				continue
+			}
+			count++
+		}
+		return fmt.Sprintf("Updated %d of %d packs", count, len(entries)), firstErr
+	})
 }
 
 func (a *App) viewStore() {
@@ -79,7 +159,11 @@ func (a *App) viewStore() {
 		}
 		sources = append(sources, sourceMeta{url: u, name: name, count: len(cat.Packs)})
 		for _, entry := range cat.Packs {
-			allItems = append(allItems, storeListItem{SourceURL: u, SourceName: name, Entry: entry})
+			it := storeListItem{SourceURL: u, SourceName: name, Entry: entry}
+			if p := a.InstalledByID(entry.ID); p != nil {
+				it.Change = p.Compare(entry)
+			}
+			allItems = append(allItems, it)
 		}
 	}
 
@@ -99,6 +183,7 @@ func (a *App) viewStore() {
 
 	// Filter by active source first so category & generic facet dropdowns reflect the selected source
 	sourceFiltered := make([]storeListItem, 0, len(allItems))
+	updates := 0
 	catSet := map[string]bool{}
 	facetVals := map[string]map[string]bool{}
 	for _, it := range allItems {
@@ -106,6 +191,9 @@ func (a *App) viewStore() {
 			continue
 		}
 		sourceFiltered = append(sourceFiltered, it)
+		if it.Change != pack.Unchanged {
+			updates++
+		}
 		if bk := strings.TrimSpace(it.Entry.Book); bk != "" {
 			catSet[bk] = true
 		}
@@ -146,7 +234,14 @@ func (a *App) viewStore() {
 		} else {
 			sort.Strings(vals)
 		}
-		facetOpts[fk] = append([]string{"All " + fk}, vals...)
+		allLabel := "All " + fk
+		switch fk {
+		case "Frequency":
+			allLabel = allFrequencies
+		case "Month", "Part":
+			allLabel += "s"
+		}
+		facetOpts[fk] = append([]string{allLabel}, vals...)
 	}
 	sort.Strings(facetKeys)
 	if a.StoreFacets == nil {
@@ -184,6 +279,9 @@ func (a *App) viewStore() {
 				continue
 			}
 			if a.StoreStatus == "not-installed" && installed {
+				continue
+			}
+			if a.StoreStatus == "updates" && it.Change == pack.Unchanged {
 				continue
 			}
 			if q != "" {
@@ -270,9 +368,30 @@ func (a *App) viewStore() {
 			a.RefreshCatalogs()
 		})
 	}, func() {
-		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(18, 24, 24, 24), style.Gap(14)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(14, 24, 24, 24), style.Gap(12)).Children(func() {
 			// 2. Filter & Sort Bar (when packs are loaded)
 			if len(sources) > 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
+					viewSegmentedTabs("sstat", a.StoreStatus, []segmentedTab{
+						{ID: "all", Label: "All"},
+						{ID: "not-installed", Label: "Available"},
+						{ID: "installed", Label: "Installed"},
+						{ID: "updates", Label: fmt.Sprintf("Updates (%d)", updates)},
+					}, 12, func(picked string) {
+						a.StoreStatus = picked
+						a.StoreScroll.ScrollTo(0, 0)
+						a.page.Notify()
+					})
+					u := a.StoreSourceURL
+					if len(sources) == 1 {
+						u = sources[0].url
+					}
+					if cat := a.Catalogs[u]; cat != nil {
+						if stamp := catalogTime(cat.UpdatedAt); stamp != "" {
+							ui.Text(stamp).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Tooltip(cat.SourceName + " · Local time")
+						}
+					}
+				})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 					ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8)).Children(func() {
 						// Source selector when multiple sources exist
@@ -313,7 +432,11 @@ func (a *App) viewStore() {
 								cur = allLbl
 							}
 							sel := ui.NewSignal(cur)
-							ui.Select(sel, opts).Key("store-facet-" + fk).Style(style.Width(130)).OnChange(func() {
+							width := float32(120)
+							if fk == "Frequency" {
+								width = 150
+							}
+							ui.Select(sel, opts).Key("store-facet-" + fk).Style(style.Width(width)).OnChange(func() {
 								if sel.Peek() == allLbl {
 									delete(a.StoreFacets, fk)
 								} else {
@@ -323,15 +446,6 @@ func (a *App) viewStore() {
 							})
 						}
 
-						// Install status segmented filter
-						viewSegmentedTabs("sstat", a.StoreStatus, []segmentedTab{
-							{ID: "all", Label: "All"},
-							{ID: "not-installed", Label: "Available"},
-							{ID: "installed", Label: "Installed"},
-						}, 12, func(picked string) {
-							a.StoreStatus = picked
-							a.page.Notify()
-						})
 					})
 
 					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
@@ -352,6 +466,23 @@ func (a *App) viewStore() {
 
 			ui.Dynamic(func() {
 				filtered := matches.Get()
+				if a.updateBatch != 0 {
+					ui.Textf("Updating %d packs…", a.updateBatch).Style(style.TextColor(wp.BlueFg), style.FontSize(12.5))
+				} else if a.StoreStatus == "updates" && len(filtered) > 1 {
+					confirm := ui.NewSignal(false)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+						ui.Text("Changes to a passage or answer key start a new attempt. Previous results stay in History.").
+							Style(style.TextColor(style.Palette.TextMuted), style.FontSize(12), style.Grow(1), style.MinWidth(0))
+						ui.Dynamic(func() {
+							if confirm.Get() {
+								ui.Button("Cancel").Key("cancel-batch").OnClick(func() { confirm.Set(false) })
+								ui.PrimaryButton("Confirm update").Key("confirm-batch").OnClick(func() { a.updateShown(filtered) })
+							} else {
+								ui.PrimaryButton(fmt.Sprintf("Update %d packs", len(filtered))).Key("update-shown").OnClick(func() { confirm.Set(true) })
+							}
+						})
+					})
+				}
 				if len(filtered) == 0 {
 					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Surface), style.Radius(12), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(40), style.Gap(10)).Children(func() {
 						if len(allItems) == 0 {
@@ -361,6 +492,8 @@ func (a *App) viewStore() {
 								a.StoreSourcesOpen = true
 								a.page.Notify()
 							})
+						} else if a.StoreStatus == "updates" && updates == 0 {
+							ui.Text("All installed packs are up to date.").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 						} else {
 							ui.Text("No Matching Packs").Style(style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 							ui.Text("Try clearing your search query or changing the category/status filter.").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
@@ -473,6 +606,11 @@ func (a *App) viewSourcesModal() {
 													}
 												})
 												if title != u {
+													if cat := a.Catalogs[u]; cat != nil {
+														if stamp := catalogTime(cat.UpdatedAt); stamp != "" {
+															ui.Text(stamp).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
+														}
+													}
 													ui.Text(u).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
 												}
 											})
@@ -548,11 +686,18 @@ func (a *App) viewStoreCompactRow(item storeListItem, withDivider bool) {
 		// Left: Title + single compact metadata line
 		dlErrExpanded := dlErr != "" && !active && a.ExpandedDownloadErrID == entry.ID
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-				ui.Text(entry.Title).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(entry.Title).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.MinWidth(0), style.SingleLine(true)).TooltipTruncated()
 				if installed {
-					ui.Box().Style(style.Padding(1, 7), style.Radius(999), style.Background(wp.GreenBg), style.NoShrink(true)).Children(func() {
-						ui.Text("Installed").Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(wp.GreenFg))
+					label, bg, fg := "Installed", wp.GreenBg, wp.GreenFg
+					switch item.Change {
+					case pack.QuestionsChanged:
+						label, bg, fg = "Questions changed", wp.AmberBg, wp.AmberFg
+					case pack.DetailsChanged:
+						label, bg, fg = "Details changed", wp.BlueBg, wp.BlueFg
+					}
+					ui.Box().Style(style.Padding(1, 7), style.Radius(999), style.Background(bg), style.NoShrink(true)).Children(func() {
+						ui.Text(label).Style(style.FontSize(10.5), style.FontWeight(style.Bold), style.TextColor(fg))
 					})
 				}
 				if dlErr != "" && !active {
@@ -582,13 +727,24 @@ func (a *App) viewStoreCompactRow(item storeListItem, withDivider bool) {
 			if entry.SizeBytes > 0 {
 				metaParts = append(metaParts, formatBytes(entry.SizeBytes))
 			}
-			for ti, tag := range entry.Tags {
-				if ti >= 2 {
-					break
+			facets := entryFacets(entry)
+			for _, k := range []string{"Frequency", "Month"} {
+				if v := facets[k]; v != "" {
+					metaParts = append(metaParts, v)
 				}
-				metaParts = append(metaParts, tag)
+			}
+			if len(a.Catalogs) > 1 && a.StoreSourceURL == "" {
+				metaParts = append(metaParts, item.SourceName)
+				if stamp := catalogTime(a.Catalogs[item.SourceURL].UpdatedAt); stamp != "" {
+					metaParts = append(metaParts, stamp)
+				}
 			}
 			ui.Text(strings.Join(metaParts, " · ")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
+			if item.Change == pack.QuestionsChanged {
+				if _, ok := a.State.Attempts[entry.ID]; ok || a.State.LatestRecord(entry.ID) != nil {
+					ui.Text("Changes may start a new attempt. Previous results stay in History.").Style(style.FontSize(11.5), style.TextColor(wp.AmberFg), style.Width(style.Fill))
+				}
+			}
 
 			if dlErrExpanded {
 				ui.Box().Key("dl-err-box-"+entry.ID).Style(style.Width(style.Fill), style.Padding(6, 9), style.Radius(6), style.Background(wp.RedBg), style.BorderWidth(1), style.BorderColor(wp.RedBdr)).Children(func() {
@@ -607,16 +763,19 @@ func (a *App) viewStoreCompactRow(item storeListItem, withDivider bool) {
 				ui.ProgressBar(pct).Style(style.Width(110))
 				ui.Textf("%.0f%%", pct*100).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(32))
 			} else if installed {
-				ui.PrimaryButton("Open").Key("open-" + entry.ID).OnClick(func() {
+				open := func() {
 					if entry.Kind == "reading-passage" || entry.Kind == "reading-only" {
 						a.OpenTest(entry.ID, "reading", "single")
 					} else {
 						a.OpenTest(entry.ID, "listening", "full")
 					}
-				})
-				ui.Button("Re-download").Key("redl-" + entry.ID).OnClick(func() {
-					a.StartDownload(entry)
-				})
+				}
+				if item.Change != pack.Unchanged {
+					ui.Button("Open").Key("open-" + entry.ID).OnClick(open)
+					ui.PrimaryButton("Update").Key("update-" + entry.ID).Disabled(a.updateBatch > 0).OnClick(func() { a.StartDownload(entry) })
+				} else {
+					ui.PrimaryButton("Open").Key("open-" + entry.ID).OnClick(open)
+				}
 			} else {
 				ui.Button("Download").Key("dl-" + entry.ID).OnClick(func() {
 					a.StartDownload(entry)

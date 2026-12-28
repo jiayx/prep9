@@ -650,8 +650,8 @@ func (a *App) viewResults() {
 
 	wp := workspacePalette()
 	att := a.activeAttempt()
-	lScore := scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
-	rScore := scoring.ScoreReading(a.ActiveTest, att.ReadingAnswers)
+	lScore := a.reviewScore("listening", att)
+	rScore := a.reviewScore("reading", att)
 
 	hasListening := len(a.ActiveTest.Listening.Parts) > 0
 	hasWriting := a.ActiveTest.Writing.Task1.Instruction != "" || a.ActiveTest.Writing.Task2.Prompt != ""
@@ -683,7 +683,9 @@ func (a *App) viewResults() {
 					}
 				})
 			}
-			if a.ConfirmResetPackID == a.ActiveTest.ID {
+			if a.historyReview != nil {
+				ui.Text(a.historyReview.record.CompletedAt.Local().Format("Jan 2, 2006 · 15:04")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Tooltip("Saved submission")
+			} else if a.ConfirmResetPackID == a.ActiveTest.ID {
 				ui.Button("Cancel").Key("res-rst-cancel").OnClick(func() {
 					a.ConfirmResetPackID = ""
 					a.page.Notify()
@@ -780,6 +782,9 @@ func (a *App) viewResults() {
 		if hasWriting {
 			sectionTabs = append(sectionTabs, segmentedTab{ID: "writing", Label: "Writing & Samples"})
 		}
+		if len(att.Annotations) > 0 {
+			sectionTabs = append(sectionTabs, segmentedTab{ID: "notes", Label: fmt.Sprintf("Notes & highlights (%d)", len(att.Annotations))})
+		}
 		if len(sectionTabs) > 1 {
 			ui.Row().KeepFocus().Style(style.Width(style.Fill), style.Padding(10, 24), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				viewSegmentedTabs("rtab", a.ResultsTab, sectionTabs, 13, func(picked string) {
@@ -799,6 +804,8 @@ func (a *App) viewResults() {
 
 		// Content
 		switch a.ResultsTab {
+		case "notes":
+			a.viewSubmittedNotes()
 		case "listening":
 			a.viewResultsListening(lScore)
 		case "reading":
@@ -807,6 +814,22 @@ func (a *App) viewResults() {
 		default:
 			a.viewResultsWriting()
 		}
+	})
+}
+
+func (a *App) viewSubmittedNotes() {
+	wp := workspacePalette()
+	ui.ScrollView().Key("review-notes").Style(style.Width(style.Fill), style.Grow(1), style.Padding(18, 28)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			for _, note := range a.activeAttempt().Annotations {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(12, 16), style.Gap(6), style.Radius(8), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(wp.Divider)).Children(func() {
+					ui.Text(note.Text).Style(style.Width(style.Fill), style.FontSize(14), style.LineHeight(1.45), style.TextColor(style.Palette.Text)).Selectable()
+					if note.Note != nil && *note.Note != "" {
+						ui.Text(*note.Note).Style(style.Width(style.Fill), style.FontSize(13), style.TextColor(wp.BlueFg)).Selectable()
+					}
+				})
+			}
+		})
 	})
 }
 

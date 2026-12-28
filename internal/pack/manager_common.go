@@ -3,12 +3,15 @@ package pack
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,12 +19,31 @@ import (
 
 // InstallZip opens a local file or a MyGo browser file from the picker or a drop.
 func (m *Manager) InstallZip(path string) (*InstalledPack, error) {
-	zr, err := zip.OpenReader(path)
+	return m.openZip(path, CatalogEntry{})
+}
+
+func (m *Manager) openZip(path string, expected CatalogEntry) (*InstalledPack, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open zip: %w", err)
 	}
-	defer zr.Close()
-	return m.installZip(&zr.Reader)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	zr, err := zip.NewReader(f, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	if expected.SHA256 == "" {
+		hash := sha256.New()
+		if _, err := io.Copy(hash, f); err != nil {
+			return nil, err
+		}
+		expected.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	}
+	return m.installZip(zr, expected)
 }
 
 // LoadTest attaches the optional word timings once, before any view can use them.
@@ -30,6 +52,10 @@ func (m *Manager) LoadTest(packID string) (*IeltsTest, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeTest(raw, func() ([]byte, error) { return m.ReadAssetBytes(packID, "timings.json") })
+}
+
+func decodeTest(raw []byte, timingsData func() ([]byte, error)) (*IeltsTest, error) {
 	var t IeltsTest
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return nil, fmt.Errorf("test.json: %w", err)
@@ -37,7 +63,7 @@ func (m *Manager) LoadTest(packID string) (*IeltsTest, error) {
 	if len(t.Listening.Parts) == 0 {
 		return &t, nil
 	}
-	raw, err = m.ReadAssetBytes(packID, "timings.json")
+	raw, err := timingsData()
 	if errors.Is(err, fs.ErrNotExist) {
 		return &t, nil
 	}

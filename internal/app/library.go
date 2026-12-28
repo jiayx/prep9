@@ -3,7 +3,9 @@ package app
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -105,7 +107,11 @@ func (a *App) viewSidebarContent(sidebarBdr s.Color, isDrawer bool) {
 			ui.Text("WORKSPACE").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Padding(0, 8, 4, 8))
 			a.viewSidebarNavItem("nav-overview", string(HomeTabOverview), "Overview", svgNavOverview, "")
 			a.viewSidebarNavItem("nav-library", string(HomeTabLibrary), "Library", svgNavLibrary, fmt.Sprintf("%d", len(a.Installed)))
-			a.viewSidebarNavItem("nav-store", string(HomeTabStore), "Pack Store", svgNavStore, "")
+			updateLabel := ""
+			if n := a.updateCount(); n > 0 {
+				updateLabel = fmt.Sprint(n)
+			}
+			a.viewSidebarNavItem("nav-store", string(HomeTabStore), "Pack Store", svgNavStore, updateLabel)
 			vocabCnt := ""
 			if len(a.State.Vocab) > 0 {
 				vocabCnt = fmt.Sprintf("%d", len(a.State.Vocab))
@@ -211,6 +217,9 @@ func (a *App) viewSidebarNavItem(key, tabID, label string, icon *ui.SVG, count s
 	})
 	row.OnClick(func() {
 		a.HomeTab = tabID
+		if tabID == string(HomeTabStore) && a.Window != nil && !a.CatalogLoading && time.Since(a.lastCatalogCheck) >= time.Hour {
+			a.RefreshCatalogs()
+		}
 		a.SidebarOpen = false
 		a.page.Notify()
 	})
@@ -239,6 +248,42 @@ func (a *App) viewLibrary() {
 	})
 }
 
+const allFrequencies = "All Frequencies"
+
+func libraryFrequencies(installed []pack.InstalledPack) []string {
+	values := map[string]bool{}
+	for _, p := range installed {
+		values[packFacets(p.Manifest.Facets, p.Manifest.Tags)["Frequency"]] = true
+	}
+	options := []string{allFrequencies}
+	for _, name := range []string{"高频", "中频", "低频"} {
+		if values[name] {
+			options = append(options, name)
+		}
+	}
+	return options
+}
+
+func viewFrequency(m pack.Manifest, wp WorkspacePalette) {
+	label := packFacets(m.Facets, m.Tags)["Frequency"]
+	bg, fg := wp.ChipBg, wp.ChipFg
+	switch label {
+	case "":
+		return
+	case "高频":
+		bg, fg = wp.AmberBg, wp.AmberFg
+	case "中频":
+		bg, fg = wp.BlueBg, wp.BlueFg
+	}
+	chip := ui.Box().Key("frequency-"+m.ID).Style(s.Padding(2, 7), s.Radius(5), s.Background(bg), s.NoShrink(true))
+	if month := m.Facets["Month"]; month != "" {
+		chip.Tooltip("Frequency · " + month)
+	}
+	chip.Children(func() {
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fg))
+	})
+}
+
 func (a *App) viewLibraryBody() {
 	c := ui.Current()
 	if len(a.Installed) == 0 {
@@ -261,6 +306,10 @@ func (a *App) viewLibraryBody() {
 	}
 
 	// Compact Filter & View-Mode Bar
+	frequencies := libraryFrequencies(a.Installed)
+	if !slices.Contains(frequencies, a.LibraryFrequency) {
+		a.LibraryFrequency = allFrequencies
+	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(16, 24, 12, 24), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
 		ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 			viewSegmentedTabs("lib-stat", a.LibraryStatus, []segmentedTab{
@@ -273,6 +322,14 @@ func (a *App) viewLibraryBody() {
 			})
 			part := ui.NewSignal(a.LibraryPart)
 			ui.Select(part, []string{"All Parts", "P1", "P2", "P3", "Full"}).Key("lib-part").Style(s.Width(112)).OnChange(func() { a.LibraryPart = part.Peek(); a.page.Notify() })
+			if len(frequencies) > 1 {
+				freq := ui.NewSignal(a.LibraryFrequency)
+				ui.Select(freq, frequencies).Key("lib-frequency").Style(s.Width(150)).OnChange(func() {
+					a.LibraryFrequency = freq.Peek()
+					a.LibraryScroll.ScrollTo(0, 0)
+					a.page.Notify()
+				})
+			}
 		})
 
 		viewMode := "cards"
@@ -291,7 +348,11 @@ func (a *App) viewLibraryBody() {
 	q := strings.ToLower(strings.TrimSpace(a.SearchQuery.Get()))
 	var filtered []pack.InstalledPack
 	for _, p := range a.Installed {
-		if q != "" && !strings.Contains(strings.ToLower(p.Manifest.Title+" "+p.Manifest.Book+" "+strings.Join(p.Manifest.Tags, " ")), q) {
+		facets := packFacets(p.Manifest.Facets, p.Manifest.Tags)
+		if a.LibraryFrequency != allFrequencies && a.LibraryFrequency != facets["Frequency"] {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(p.Manifest.Title+" "+p.Manifest.Book+" "+facets["Frequency"]+" "+strings.Join(p.Manifest.Tags, " ")), q) {
 			continue
 		}
 		_, hasAttempt := a.State.Attempts[p.Manifest.ID]
@@ -309,19 +370,8 @@ func (a *App) viewLibraryBody() {
 				if !isFull {
 					continue
 				}
-			} else {
-				partVal := p.Manifest.Facets["Part"]
-				if partVal == "" {
-					for _, tg := range p.Manifest.Tags {
-						if tg == "P1" || tg == "P2" || tg == "P3" {
-							partVal = tg
-							break
-						}
-					}
-				}
-				if partVal != a.LibraryPart {
-					continue
-				}
+			} else if facets["Part"] != a.LibraryPart {
+				continue
 			}
 		}
 		filtered = append(filtered, p)
@@ -393,7 +443,8 @@ func (a *App) viewInstalledCompactRow(p pack.InstalledPack, withDivider bool) {
 	row.Style(s.Hover(s.Background(wp.RowHover)))
 	row.Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(p.Manifest.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			viewFrequency(p.Manifest, wp)
+			ui.Text(p.Manifest.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 			if rec != nil && rec.Total > 0 {
 				pct := int(math.Round(float64(rec.RawScore) * 100 / float64(rec.Total)))
 				ui.Box().Style(s.Padding(1, 7), s.Radius(999), s.Background(wp.GreenBg), s.NoShrink(true)).Children(func() {
@@ -457,9 +508,15 @@ func (a *App) viewInstalledCard(p pack.InstalledPack) {
 						})
 					}
 					m.Item("Remove Pack").OnClick(func() {
-						_ = a.Packs.RemovePack(p.Manifest.ID)
-						a.RefreshInstalled()
-						a.ShowToast(fmt.Sprintf("Removed %s", p.Manifest.Title), false)
+						if a.packBusy(p.Manifest.ID) {
+							return
+						}
+						a.changePack(func() (string, error) {
+							if err := a.Packs.RemovePack(p.Manifest.ID); err != nil {
+								return "Remove failed", err
+							}
+							return "Removed " + p.Manifest.Title, nil
+						})
 					})
 				}).Children(func() {
 					ui.Text("⋯").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
@@ -491,9 +548,10 @@ func (a *App) viewInstalledCard(p pack.InstalledPack) {
 				}
 				meta = append(meta, "Saved "+att.UpdatedAt.Local().Format("01-02 15:04"))
 			}
-			if len(meta) > 0 {
-				ui.Text(strings.Join(meta, "  ·  ")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
-			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				viewFrequency(p.Manifest, wp)
+				ui.Text(strings.Join(meta, "  ·  ")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
+			})
 		})
 
 		// Bottom action bar: Primary Start + quiet section quick links (L/R/W) + Review

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +24,8 @@ import (
 type Manager struct {
 	RootDir    string
 	HTTPClient *http.Client
+	revisions  sync.Map
+	writeMu    sync.Mutex
 }
 
 // NewManager creates a Manager rooted at the OS application data directory (or custom dir).
@@ -55,6 +58,8 @@ func NewManager(rootDir string) (*Manager, error) {
 
 // ListInstalled scans RootDir and returns all valid installed packs sorted by Book + TestNumber.
 func (m *Manager) ListInstalled() ([]InstalledPack, error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	entries, err := os.ReadDir(m.RootDir)
 	if err != nil {
 		return nil, err
@@ -71,19 +76,26 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 			continue
 		}
 		var man Manifest
-		if err := json.Unmarshal(raw, &man); err != nil || man.ID == "" {
+		if err := json.Unmarshal(raw, &man); err != nil || man.ID != e.Name() || sanitizeID(man.ID) != man.ID {
 			continue
 		}
 		var installedAt time.Time
 		if info, statErr := os.Stat(manPath); statErr == nil {
 			installedAt = info.ModTime().Local()
 		}
-		var lNums, rNums map[int]bool
-		if tRaw, tErr := os.ReadFile(filepath.Join(dir, "test.json")); tErr == nil {
-			lNums, rNums = collectTestQuestionNums(tRaw)
+		tRaw, err := os.ReadFile(filepath.Join(dir, "test.json"))
+		if err != nil {
+			continue
 		}
+		info, err := m.installedRevision(dir, tRaw)
+		if err != nil {
+			continue
+		}
+		man.Revision = info.Revision
+		lNums, rNums := collectTestQuestionNums(tRaw)
 		out = append(out, InstalledPack{
 			Manifest:       man,
+			ZipSHA256:      info.Zip,
 			Dir:            dir,
 			SizeOnDisk:     dirSize(dir),
 			InstalledAt:    installedAt,
@@ -98,7 +110,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 // ResolveAsset returns the safe absolute path of a pack-relative asset (e.g. "audio/p1.mp3").
 func (m *Manager) ResolveAsset(packID, relPath string) string {
 	clean := cleanAssetRelPath(relPath)
-	return filepath.Join(m.RootDir, sanitizeID(packID), filepath.FromSlash(clean))
+	return filepath.Join(m.RootDir, assetID(packID), filepath.FromSlash(clean))
 }
 
 // ReadAssetBytes reads raw bytes of a pack-relative asset.
@@ -108,11 +120,15 @@ func (m *Manager) ReadAssetBytes(packID, relPath string) ([]byte, error) {
 
 // RemovePack deletes an installed pack directory.
 func (m *Manager) RemovePack(packID string) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	id := sanitizeID(packID)
-	if id == "" {
+	if id == "" || id != packID {
 		return errors.New("invalid pack id")
 	}
-	return os.RemoveAll(filepath.Join(m.RootDir, id))
+	dir := filepath.Join(m.RootDir, id)
+	m.revisions.Delete(dir)
+	return os.RemoveAll(dir)
 }
 
 // FetchCatalog downloads and parses a catalog.json from a remote HTTP(S) URL or local file path.
@@ -219,112 +235,237 @@ func (m *Manager) DownloadAndInstall(
 		return nil, err
 	}
 
+	got := hex.EncodeToString(hasher.Sum(nil))
 	if expected := strings.ToLower(strings.TrimSpace(entry.SHA256)); expected != "" {
-		got := hex.EncodeToString(hasher.Sum(nil))
 		if got != expected {
 			return nil, fmt.Errorf("sha256 mismatch: expected %s, got %s", expected, got)
 		}
 	}
 
-	return m.InstallZip(tmpPath)
+	entry.SHA256 = got
+	return m.openZip(tmpPath, entry)
 }
 
-func (m *Manager) installZip(zr *zip.Reader) (*InstalledPack, error) {
-	var manifest *Manifest
-	hasTest := false
-	for _, f := range zr.File {
-		name := filepath.ToSlash(strings.TrimPrefix(f.Name, "./"))
-		if name == "manifest.json" {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			raw, err := io.ReadAll(io.LimitReader(rc, 2<<20))
-			rc.Close()
-			if err != nil {
-				return nil, err
-			}
-			var man Manifest
-			if err := json.Unmarshal(raw, &man); err != nil {
-				return nil, fmt.Errorf("parse manifest.json: %w", err)
-			}
-			manifest = &man
-		} else if name == "test.json" {
-			hasTest = true
-		}
-	}
-	if manifest == nil || sanitizeID(manifest.ID) == "" {
-		return nil, errors.New("invalid pack: missing manifest.json or id")
-	}
-	if !hasTest {
-		return nil, errors.New("invalid pack: missing test.json")
-	}
-
-	id := sanitizeID(manifest.ID)
-	stageDir := filepath.Join(m.RootDir, ".tmp-"+id)
-	finalDir := filepath.Join(m.RootDir, id)
-	_ = os.RemoveAll(stageDir)
-	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+func (m *Manager) installZip(zr *zip.Reader, expected CatalogEntry) (*InstalledPack, error) {
+	stage, err := os.MkdirTemp(m.RootDir, ".tmp-*")
+	if err != nil {
 		return nil, err
 	}
-
+	defer os.RemoveAll(stage)
 	for _, f := range zr.File {
-		rel := filepath.Clean(f.Name)
-		if strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-			_ = os.RemoveAll(stageDir)
-			return nil, fmt.Errorf("unsafe zip entry: %s", f.Name)
-		}
-		dest := filepath.Join(stageDir, rel)
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(dest, 0o755); err != nil {
-				_ = os.RemoveAll(stageDir)
-				return nil, err
-			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			_ = os.RemoveAll(stageDir)
+		rel := filepath.FromSlash(f.Name)
+		if !filepath.IsLocal(rel) || filepath.Clean(rel) == ".zip-sha256" {
+			return nil, fmt.Errorf("unsafe zip entry: %s", f.Name)
+		}
+		dst := filepath.Join(stage, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return nil, err
 		}
-		rc, err := f.Open()
-		if err != nil {
-			_ = os.RemoveAll(stageDir)
+		if err := extractFile(dst, f); err != nil {
 			return nil, err
-		}
-		out, err := os.Create(dest)
-		if err != nil {
-			rc.Close()
-			_ = os.RemoveAll(stageDir)
-			return nil, err
-		}
-		_, copyErr := io.Copy(out, rc)
-		rc.Close()
-		closeErr := out.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.RemoveAll(stageDir)
-			if copyErr != nil {
-				return nil, copyErr
-			}
-			return nil, closeErr
 		}
 	}
-
-	_ = os.RemoveAll(finalDir)
-	if err := os.Rename(stageDir, finalDir); err != nil {
-		_ = os.RemoveAll(stageDir)
+	read := func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(stage, name)) }
+	meta, err := read("manifest.json")
+	if err != nil {
 		return nil, err
 	}
-	return &InstalledPack{
-		Manifest:   *manifest,
-		Dir:        finalDir,
-		SizeOnDisk: dirSize(finalDir),
-	}, nil
+	var man Manifest
+	if err := json.Unmarshal(meta, &man); err != nil {
+		return nil, fmt.Errorf("manifest.json: %w", err)
+	}
+	raw, err := read("test.json")
+	if err != nil {
+		return nil, err
+	}
+	files, err := hashDirectory(stage)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyPack(&man, raw, files, expected, func() ([]byte, error) { return read("timings.json") }); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".zip-sha256"), []byte(expected.SHA256), 0644); err != nil {
+		return nil, err
+	}
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	dir := filepath.Join(m.RootDir, man.ID)
+	previous := stage + ".previous"
+	if err := os.Rename(dir, previous); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err := os.Rename(stage, dir); err != nil {
+		if restore := os.Rename(previous, dir); restore != nil && !os.IsNotExist(restore) {
+			return nil, errors.Join(err, restore)
+		}
+		return nil, err
+	}
+	_ = os.RemoveAll(previous)
+	m.revisions.Delete(dir)
+	l, r := collectTestQuestionNums(raw)
+	return &InstalledPack{Manifest: man, ZipSHA256: expected.SHA256, Dir: dir, SizeOnDisk: dirSize(dir), InstalledAt: time.Now(), ListeningQNums: l, ReadingQNums: r}, nil
+}
+
+func extractFile(path string, f *zip.File) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, rc)
+	return errors.Join(err, out.Close())
+}
+
+type cachedRevision struct {
+	Revision
+	Zip  string
+	Test [sha256.Size]byte
+}
+
+func hashDirectory(dir string) (fileHashes, error) {
+	hashes := fileHashes{}
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		name, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if name == "manifest.json" || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		hashes[filepath.ToSlash(name)] = [sha256.Size]byte(h.Sum(nil))
+		return nil
+	})
+	return hashes, err
+}
+
+func (m *Manager) installedRevision(dir string, test []byte) (cachedRevision, error) {
+	key := sha256.Sum256(test)
+	if saved, ok := m.revisions.Load(dir); ok && saved.(cachedRevision).Test == key {
+		return saved.(cachedRevision), nil
+	}
+	files, err := hashDirectory(dir)
+	if err != nil {
+		return cachedRevision{}, err
+	}
+	rev, err := revisionFor(test, files)
+	if err != nil {
+		return cachedRevision{}, err
+	}
+	archive, _ := os.ReadFile(filepath.Join(dir, ".zip-sha256"))
+	info := cachedRevision{Revision: rev, Zip: string(archive), Test: key}
+	m.revisions.Store(dir, info)
+	return info, nil
+}
+
+// Preserve keeps an immutable review copy. Managed installs replace whole
+// directories, so linking recordings does not duplicate large MP3s.
+func (m *Manager) Preserve(p InstalledPack) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	key := ArchiveID(p.Manifest.ContentSHA256)
+	if key == "" {
+		return errors.New("missing revision")
+	}
+	dst := filepath.Join(m.RootDir, key)
+	if _, err := os.Stat(filepath.Join(dst, "test.json")); err == nil {
+		return nil
+	}
+	src := filepath.Join(m.RootDir, sanitizeID(p.Manifest.ID))
+	if p.Manifest.ID == "" || sanitizeID(p.Manifest.ID) != p.Manifest.ID {
+		return errors.New("invalid source pack")
+	}
+	test, err := os.ReadFile(filepath.Join(src, "test.json"))
+	if err != nil {
+		return err
+	}
+	current, err := m.installedRevision(src, test)
+	if err != nil {
+		return err
+	}
+	if current.ContentSHA256 != p.Manifest.ContentSHA256 {
+		return errors.New("pack changed during submission")
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".save-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	err = filepath.WalkDir(src, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(tmp, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0755)
+		}
+		if !entry.Type().IsRegular() || strings.HasPrefix(rel, ".") {
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(path), ".mp3") && os.Link(path, target) == nil {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, f)
+		return errors.Join(err, out.Close())
+	})
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func (m *Manager) ForgetRevision(hash string) error {
+	key := ArchiveID(hash)
+	if key == "" {
+		return errors.New("invalid revision")
+	}
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return os.RemoveAll(filepath.Join(m.RootDir, key))
 }
 
 func dirSize(dir string) int64 {
 	var total int64
 	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == ".zip-sha256" {
 			return nil
 		}
 		if info, err := d.Info(); err == nil {

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "Optional max packs to build (0 = all)"
+        description: "0 publishes the full catalog. Positive limits run validation only."
         required: false
         default: "0"
   schedule:
@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: reading-packs
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
@@ -21,28 +25,56 @@ jobs:
       - name: Checkout Prep9
         uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test the reading converter
+        run: python3 -B -m unittest discover -s scripts -p 'test_build_ielts_practice_packs.py'
+
       - name: Shallow-clone upstream IELTS-practice
         run: |
           git clone --depth 1 https://github.com/sallowayma-git/IELTS-practice.git /tmp/ielts-practice
 
       - name: Build .zip packs and catalog.json
+        env:
+          LIMIT: ${{ inputs.limit || '0' }}
         run: |
-          LIMIT="${{ github.event.inputs.limit || '0' }}"
+          [[ "$LIMIT" =~ ^[0-9]+$ ]]
+          git -C /tmp/ielts-practice rev-parse HEAD
           python3 scripts/build_ielts_practice_packs.py \
             --source /tmp/ielts-practice \
             --out /tmp/dist-packs \
             --limit "$LIMIT"
 
+      - name: Install each pack and score its full answer key
+        env:
+          PREP9_READING_CATALOG: /tmp/dist-packs/catalog.json
+        run: go test -count=1 -v ./internal/pack -run '^TestGeneratedReadingCatalog$'
+
       - name: Publish packs + catalog.json to GitHub Release
+        if: github.event_name == 'schedule' || inputs.limit == '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="packs-ielts-practice"
           NOTES="Auto-packaged IELTS Reading packs from sallowayma-git/IELTS-practice. Subscribe in Prep9 Pack Store using: https://github.com/${{ github.repository }}/releases/download/${TAG}/catalog.json"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/dist-packs/*.zip --clobber
+          if RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id); then
+            # A rebuild must not churn every ZIP or expose a partial catalog.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+              --jq '.[] | [.name, .digest] | @tsv' > /tmp/published.tsv
+            changed=()
+            for pack in /tmp/dist-packs/*.zip; do
+              digest=$(sha256sum "$pack" | cut -d' ' -f1)
+              if ! grep -Fxq "$(basename "$pack")"$'\t'"sha256:$digest" /tmp/published.tsv; then
+                changed+=("$pack")
+              fi
+            done
+            echo "Changed ZIP files: ${#changed[@]}"
+            if (( ${#changed[@]} )); then
+              gh release upload "$TAG" "${changed[@]}" --clobber
+            fi
             gh release upload "$TAG" /tmp/dist-packs/catalog.json --clobber
-            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" /tmp/dist-packs/*.zip /tmp/dist-packs/catalog.json \
               --title "IELTS Reading Packs (Auto-Built)" \

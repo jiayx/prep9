@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"time"
 
@@ -293,12 +292,12 @@ func (a *App) viewOverview() {
 						if r.Total > 0 {
 							pct = int(math.Round(float64(r.RawScore) * 100 / float64(r.Total)))
 						}
-						installed := a.IsInstalled(r.TestID)
+						canReview := len(r.Submission) > 0
 						row := ui.Row().Key("hrec-"+r.ID).Style(s.Width(s.Fill), s.Padding(11, 18), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12))
 						if i < len(filteredHist)-1 {
 							row.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(wp.Divider))
 						}
-						if installed {
+						if canReview {
 							row.Style(s.Cursor(s.CursorPointer))
 						}
 						row.Style(s.Hover(s.Background(wp.RowHover)))
@@ -330,18 +329,18 @@ func (a *App) viewOverview() {
 										ui.Textf("%d/%d · %d%%", r.RawScore, r.Total, pct).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(scoreFg))
 									})
 								}
-								if installed {
+								if canReview {
 									ui.Text("Review ›").Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(wp.BlueFg))
+								} else {
+									ui.Text("Score only").Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)).Tooltip("No saved answers for this submission")
 								}
 								ui.Button("×").Key("hdel-" + r.ID).Tooltip("Delete record").OnClick(func() {
-									a.State.History = slices.DeleteFunc(a.State.History, func(rec state.PracticeRecord) bool { return rec.ID == r.ID })
-									_ = a.State.Save()
-									a.page.Notify()
+									a.deleteHistory(r)
 								})
 							})
 						})
-						if installed {
-							row.OnClick(func() { a.OpenResults(r.TestID, r.Section) })
+						if canReview {
+							row.OnClick(func() { a.OpenHistory(r.ID) })
 						}
 					}
 					if len(filteredHist) == 0 {

@@ -3,6 +3,7 @@ package scoring
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -75,7 +76,43 @@ func normalizeMulti(s string) string {
 	return strings.Join(clean, ",")
 }
 
+// A few prompts contain two inputs with the same question number. Keep the
+// positions when only one has been filled. They still earn a single mark.
+const blankSeparator = "\x1f"
+
+func BlankValue(answer string, index, count int) string {
+	if count == 1 {
+		return answer
+	}
+	fields := strings.SplitN(answer, blankSeparator, count)
+	if index >= len(fields) {
+		return ""
+	}
+	return fields[index]
+}
+
+func SetBlankValue(answer string, index, count int, value string) string {
+	if count == 1 {
+		return value
+	}
+	fields := make([]string, count)
+	copy(fields, strings.SplitN(answer, blankSeparator, count))
+	fields[index] = strings.ReplaceAll(value, blankSeparator, "")
+	if strings.TrimSpace(strings.Join(fields, "")) == "" {
+		return ""
+	}
+	return strings.Join(fields, blankSeparator)
+}
+
 func isCorrect(q pack.ExamQuestion, userAns string) bool {
+	if q.Type == "fill" && strings.Contains(userAns, blankSeparator) {
+		// Upstream accepts any one alternative, or the full set if both were entered.
+		parts := sortedNormAnswers(strings.Split(userAns, blankSeparator))
+		if len(parts) != 1 {
+			return len(parts) > 0 && slices.Equal(parts, sortedNormAnswers(q.Answers))
+		}
+		userAns = parts[0]
+	}
 	u := strings.TrimSpace(userAns)
 	if u == "" {
 		return false
@@ -106,18 +143,6 @@ func sortedNormAnswers(ans []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func sameStringSlice(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // IsSharedMultiGroup reports whether g is an Official IELTS "Choose TWO/THREE letters"
@@ -162,7 +187,7 @@ func IsSharedMultiGroup(g pack.QuestionGroup) bool {
 	baseAns := sortedNormAnswers(g.Questions[0].Answers)
 	if len(baseAns) == n {
 		for _, q := range g.Questions[1:] {
-			if !sameStringSlice(sortedNormAnswers(q.Answers), baseAns) {
+			if !slices.Equal(sortedNormAnswers(q.Answers), baseAns) {
 				return false
 			}
 		}
@@ -254,6 +279,7 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 	for _, q := range g.Questions {
 		ua := answers[q.Number]
 		ok := isCorrect(q, ua)
+		ua = strings.ReplaceAll(ua, blankSeparator, " / ")
 		if ok {
 			correct++
 		}

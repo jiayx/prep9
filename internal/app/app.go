@@ -59,9 +59,15 @@ type App struct {
 	Catalogs              map[string]*pack.Catalog
 	CatalogErrors         map[string]string
 	CatalogLoading        bool
+	lastCatalogCheck      time.Time
+	pendingDrafts         map[string]string
+	packChanges           int
+	localChanges          int
+	updateBatch           int
 	SearchQuery           ui.Signal[string]
 	LibraryStatus         string // "all" | "practiced" | "unstarted"
 	LibraryPart           string // "All Parts" | "P1" | "P2" | "P3" | "Full"
+	LibraryFrequency      string
 	LibraryCompact        bool
 	OverviewFilter        string // "all" | "reading" | "listening"
 	OverviewTypeFilter    string // "all" | "reading" | "listening"
@@ -71,7 +77,7 @@ type App struct {
 	StoreSourceURL        string            // "" = All sources
 	StoreCategory         string            // "All Categories" or specific Book
 	StoreFacets           map[string]string // Generic facetKey -> selected value (empty = All)
-	StoreStatus           string            // "all" | "not-installed" | "installed"
+	StoreStatus           string            // "all" | "not-installed" | "installed" | "updates"
 	StoreSort             string            // "Default" | "Title A–Z" | "Title Z–A" | "Size ↑" | "Size ↓" | "Book / Part"
 	StoreSourcesOpen      bool
 	ExpandedSourceErrURL  string
@@ -87,6 +93,7 @@ type App struct {
 
 	// Active Exam / Results state
 	ActiveTest     *pack.IeltsTest
+	historyReview  *historicalReview
 	ActiveSection  string // "listening" | "reading" | "writing"
 	ExamMode       string // "full" | "single"
 	ActivePart     int
@@ -190,12 +197,21 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 	return a
 }
 
-func (a *App) RefreshInstalled() {
+func (a *App) RefreshInstalled() bool {
 	list, err := a.Packs.ListInstalled()
-	if err == nil {
-		a.Installed = list
-		a.catalog.Notify()
+	if err != nil {
+		a.ShowToast("Could not read library: "+err.Error(), true)
+		return false
 	}
+	a.Installed = list
+	clear(a.imgCache)
+	if err := a.bindInstalledVersions(); err != nil {
+		a.ShowToast("Could not save review history: "+err.Error(), true)
+		a.catalog.Notify()
+		return false
+	}
+	a.catalog.Notify()
+	return true
 }
 
 func (a *App) InstalledByID(packID string) *pack.InstalledPack {
@@ -224,21 +240,82 @@ func (a *App) ShowToast(msg string, isErr bool) {
 }
 
 func (a *App) ImportLocalZip(zipPath string) {
-	p, err := a.Packs.InstallZip(zipPath)
-	if err != nil {
-		a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
+	if a.updateBatch != 0 {
+		a.ShowToast("Wait for the pack update to finish.", false)
 		return
 	}
-	a.RefreshInstalled()
-	a.ShowToast(fmt.Sprintf("Installed %s", p.Manifest.Title), false)
+	if a.Screen != ScreenHome {
+		a.ShowToast("Return to the library before importing a pack.", true)
+		return
+	}
+	a.rememberDrafts("")
+	a.changePack(func() (string, error) {
+		p, err := a.Packs.InstallZip(zipPath)
+		if err != nil {
+			return "Import failed", err
+		}
+		return "Installed " + p.Manifest.Title, nil
+	})
+}
+
+func (a *App) changePack(run func() (string, error)) {
+	a.packChanges++
+	a.localChanges++
+	finish := func(msg string, err error) {
+		a.localChanges--
+		defer a.finishPackChange()
+		a.updateBatch = 0
+		if !a.RefreshInstalled() {
+			return
+		}
+		if err != nil {
+			a.ShowToast(msg+": "+err.Error(), true)
+		} else {
+			a.ShowToast(msg, false)
+		}
+	}
+	if a.Window == nil {
+		finish(run())
+		return
+	}
+	go func() {
+		msg, err := run()
+		a.Window.Update(func() { finish(msg, err) })
+	}()
+}
+
+func (a *App) finishPackChange() {
+	a.packChanges--
+	if a.packChanges == 0 {
+		clear(a.pendingDrafts)
+	}
+}
+
+func (a *App) packBusy(id string) bool {
+	a.dlMu.Lock()
+	dp := a.Downloads[id]
+	active := dp != nil && dp.Active
+	a.dlMu.Unlock()
+	if active || a.localChanges > 0 {
+		a.ShowToast("Wait for the pack update to finish.", false)
+		return true
+	}
+	return false
 }
 
 func (a *App) restoreBackup(path string) {
+	if a.packChanges > 0 {
+		a.ShowToast("Wait for the pack update to finish.", false)
+		return
+	}
 	if err := a.State.ImportFrom(path); err != nil {
 		a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
 		return
 	}
 	ui.Current().SetTheme(appThemeFor(a.State.Settings.Theme))
+	if !a.RefreshInstalled() {
+		return
+	}
 	a.RefreshCatalogs()
 	a.page.Notify()
 	a.ShowToast("Backup restored successfully", false)
@@ -276,6 +353,7 @@ func (a *App) RemoveCatalogURL(u string) {
 }
 
 func (a *App) RefreshCatalogs() {
+	a.lastCatalogCheck = time.Now()
 	urls := append([]string(nil), a.State.CatalogURLs...)
 	if len(urls) == 0 {
 		return
@@ -305,17 +383,23 @@ func (a *App) RefreshCatalogs() {
 }
 
 func (a *App) StartDownload(entry pack.CatalogEntry) {
+	if a.localChanges > 0 {
+		a.ShowToast("Wait for the pack update to finish.", false)
+		return
+	}
 	a.dlMu.Lock()
-	if cur, ok := a.Downloads[entry.ID]; ok && cur.Active {
+	if cur := a.Downloads[entry.ID]; cur != nil && cur.Active {
 		a.dlMu.Unlock()
 		return
 	}
 	dp := &DownloadProgress{Active: true, Total: entry.SizeBytes}
 	a.Downloads[entry.ID] = dp
 	a.dlMu.Unlock()
+	a.rememberDrafts(entry.ID)
+	a.packChanges++
 	a.downloads.Notify()
 
-	go func() {
+	run := func() error {
 		lastPush := time.Now()
 		_, err := a.Packs.DownloadAndInstall(context.Background(), entry, func(done, total int64) {
 			a.dlMu.Lock()
@@ -329,35 +413,53 @@ func (a *App) StartDownload(entry pack.CatalogEntry) {
 				a.postDownloadProgress()
 			}
 		})
+		return err
+	}
+	finish := func(err error) {
+		defer a.finishPackChange()
 		a.dlMu.Lock()
 		dp.Active = false
 		if err != nil {
 			dp.Err = err.Error()
-		} else {
-			dp.Err = ""
 		}
 		a.dlMu.Unlock()
-
-		if a.Window != nil {
-			a.Window.Update(func() {
-				a.RefreshInstalled()
-				if err == nil {
-					a.ShowToast(fmt.Sprintf("Installed %s", entry.Title), false)
-				} else {
-					a.ShowToast(fmt.Sprintf("Download failed: %v", err), true)
-				}
-			})
+		a.downloads.Notify()
+		if err != nil {
+			a.ShowToast(fmt.Sprintf("Download failed: %v", err), true)
+			return
 		}
+		action := "Installed "
+		if a.IsInstalled(entry.ID) {
+			action = "Updated "
+		}
+		if a.RefreshInstalled() {
+			a.ShowToast(action+entry.Title, false)
+		}
+	}
+	if a.Window == nil {
+		finish(run())
+		return
+	}
+	go func() {
+		err := run()
+		a.Window.Update(func() { finish(err) })
 	}()
 }
 
 func (a *App) OpenTest(packID, section, mode string) {
+	if a.packBusy(packID) {
+		return
+	}
 	t, err := a.Packs.LoadTest(packID)
 	if err != nil {
 		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
+	a.historyReview = nil
 	a.ActiveTest = t
+	if p := a.InstalledByID(packID); p != nil {
+		a.State.SelectVersion(packID, p.Manifest.QuestionsSHA256)
+	}
 	a.ActiveSection = section
 	a.ExamMode = mode
 	a.ActivePart = 1
@@ -421,17 +523,21 @@ func (a *App) RestartTest(packID string) {
 }
 
 func (a *App) OpenResults(packID, tab string) {
+	if a.packBusy(packID) {
+		return
+	}
 	t, err := a.Packs.LoadTest(packID)
 	if err != nil {
 		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
+	a.historyReview = nil
 	a.ActiveTest = t
-	a.State.GetOrCreateAttempt(t.ID)
 	a.startReview(tab)
 }
 
 func (a *App) startReview(tab string) {
+	a.ConfirmResetPackID = ""
 	a.Scrubbing, a.ScrubWasPlaying = false, false
 	a.Audio.Close()
 	a.PlayingPart = 0
@@ -468,7 +574,7 @@ func (a *App) loadPartAudio(partNum int) {
 		a.Audio.Close()
 		return
 	}
-	if err := a.loadAudioAsset(a.ActiveTest.ID, part.AudioURL); err != nil {
+	if err := a.loadAudioAsset(a.reviewSource(a.ActiveTest.ID), part.AudioURL); err != nil {
 		a.Audio.Close()
 		a.ShowToast(fmt.Sprintf("Could not open Part %d audio: %v", partNum, err), true)
 		return
@@ -480,6 +586,7 @@ func (a *App) loadPackImage(packID, relPath string) ui.ImageSource {
 	if relPath == "" {
 		return nil
 	}
+	packID = a.reviewSource(packID)
 	abs := a.Packs.ResolveAsset(packID, relPath)
 	if src, ok := a.imgCache[abs]; ok {
 		return src
@@ -500,18 +607,26 @@ func (a *App) activeAttempt() *state.Attempt {
 	if a.ActiveTest == nil {
 		return nil
 	}
-	att := a.State.GetOrCreateAttempt(a.ActiveTest.ID)
-	return att
+	if a.historyReview != nil {
+		return &a.historyReview.response.Attempt
+	}
+	if a.Screen == ScreenResults {
+		att := a.State.Attempts[a.ActiveTest.ID]
+		return &att
+	}
+	return a.State.GetOrCreateAttempt(a.ActiveTest.ID)
 }
 
 func (a *App) saveAttempt(att *state.Attempt) {
-	if a.ActiveTest == nil || att == nil {
+	if a.ActiveTest == nil || att == nil || a.historyReview != nil {
 		return
 	}
 	a.answers.Notify()
 	att.UpdatedAt = time.Now()
 	a.State.Attempts[a.ActiveTest.ID] = *att
-	_ = a.State.Save()
+	if err := a.State.Save(); err != nil {
+		a.ShowToast("Could not save progress: "+err.Error(), true)
+	}
 }
 
 func (a *App) View() {
@@ -595,57 +710,6 @@ func formatDuration(d time.Duration) string {
 	}
 	sec := int(d.Seconds())
 	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
-}
-
-func (a *App) RecordPracticeSubmission(section string) {
-	if a.ActiveTest == nil {
-		return
-	}
-	att := a.activeAttempt()
-	if att == nil {
-		return
-	}
-	lDur, rDur, wDur := a.computeSectionDurations(a.ActiveTest)
-	var score scoring.SectionScore
-	var totalSec int
-	switch section {
-	case "listening":
-		score = scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
-		totalSec = lDur
-	case "reading":
-		score = scoring.ScoreReading(a.ActiveTest, att.ReadingAnswers)
-		totalSec = rDur
-	default:
-		totalSec = wDur
-	}
-	elapsed := max(0, totalSec-att.RemainingSec[section])
-	byType := map[string]state.TypeStat{}
-	for _, d := range score.Details {
-		qt := d.Type
-		if qt == "" {
-			qt = "other"
-		}
-		st := byType[qt]
-		st.Total++
-		if d.IsCorrect {
-			st.Correct++
-		}
-		byType[qt] = st
-	}
-	rec := state.PracticeRecord{
-		ID:          fmt.Sprintf("rec-%d", time.Now().UnixNano()),
-		TestID:      a.ActiveTest.ID,
-		Title:       a.ActiveTest.Title,
-		Section:     section,
-		RawScore:    score.RawScore,
-		Total:       score.Total,
-		Band:        score.Band,
-		DurationSec: elapsed,
-		CompletedAt: time.Now(),
-		ByType:      byType,
-	}
-	a.State.History = append([]state.PracticeRecord{rec}, a.State.History...)
-	_ = a.State.Save()
 }
 
 func (a *App) AddVocabWord(word, contextText string) {

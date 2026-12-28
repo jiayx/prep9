@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS practice_history (
 CREATE INDEX IF NOT EXISTS idx_history_section_time ON practice_history(section, completed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_history_test_id ON practice_history(test_id);
 
+CREATE TABLE IF NOT EXISTS submissions (
+	record_id TEXT PRIMARY KEY,
+	questions_sha256 TEXT NOT NULL,
+	content_sha256 TEXT NOT NULL,
+	response BLOB
+);
+
 CREATE TABLE IF NOT EXISTS vocab (
 	id         TEXT PRIMARY KEY,
 	word       TEXT NOT NULL,
@@ -135,29 +142,49 @@ func Load(path string) (*AppState, error) {
 	}
 	s.storage.db = db
 
-	var metaCount int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM meta`).Scan(&metaCount)
-	if metaCount == 0 {
-		return s, nil
+	if err := s.loadRows(db); err != nil {
+		_ = s.Close()
+		return nil, err
 	}
+	return s, nil
+}
 
-	if rows, qerr := db.Query(`SELECT key, value FROM meta`); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var k, v string
-			if rows.Scan(&k, &v) == nil {
-				switch k {
-				case "candidate_id":
-					if v != "" {
-						s.CandidateID = v
-					}
-				case "catalog_urls":
-					_ = json.Unmarshal([]byte(v), &s.CatalogURLs)
-				case "settings":
-					_ = json.Unmarshal([]byte(v), &s.Settings)
-				}
-			}
+// Never write a partial load back as the new history when binding a pack.
+func readRows(db *sql.DB, query string, visit func(*sql.Rows) error) error {
+	rows, err := db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := visit(rows); err != nil {
+			return err
 		}
+	}
+	return rows.Err()
+}
+
+func (s *AppState) loadRows(db *sql.DB) error {
+	if err := readRows(db, `SELECT key, value FROM meta`, func(rows *sql.Rows) error {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return err
+		}
+		switch k {
+		case "candidate_id":
+			if v != "" {
+				s.CandidateID = v
+			}
+		case "catalog_urls":
+			return json.Unmarshal([]byte(v), &s.CatalogURLs)
+		case "versions":
+			return json.Unmarshal([]byte(v), &s.Versions)
+		case "settings":
+			return json.Unmarshal([]byte(v), &s.Settings)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load settings: %w", err)
 	}
 	if s.Settings.Contrast == "" {
 		s.Settings.Contrast = ContrastStandard
@@ -166,62 +193,64 @@ func Load(path string) (*AppState, error) {
 		s.Settings.TextSize = TextSizeRegular
 	}
 
-	if rows, qerr := db.Query(`SELECT test_id, listening_answers, reading_answers, writing_task1, writing_task2, annotations, remaining_sec, updated_at FROM attempts`); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				a      Attempt
-				la, ra string
-				ann    string
-				rem    string
-				upd    int64
-			)
-			if rows.Scan(&a.TestID, &la, &ra, &a.WritingTask1, &a.WritingTask2, &ann, &rem, &upd) == nil {
-				_ = json.Unmarshal([]byte(la), &a.ListeningAnswers)
-				_ = json.Unmarshal([]byte(ra), &a.ReadingAnswers)
-				_ = json.Unmarshal([]byte(ann), &a.Annotations)
-				_ = json.Unmarshal([]byte(rem), &a.RemainingSec)
-				a.UpdatedAt = time.Unix(0, upd)
-				s.Attempts[a.TestID] = a
-			}
+	if err := readRows(db, `SELECT test_id, listening_answers, reading_answers, writing_task1, writing_task2, annotations, remaining_sec, updated_at FROM attempts`, func(rows *sql.Rows) error {
+		var a Attempt
+		var la, ra, ann, rem []byte
+		var upd int64
+		if err := rows.Scan(&a.TestID, &la, &ra, &a.WritingTask1, &a.WritingTask2, &ann, &rem, &upd); err != nil {
+			return err
 		}
+		if err := json.Unmarshal(la, &a.ListeningAnswers); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(ra, &a.ReadingAnswers); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(ann, &a.Annotations); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(rem, &a.RemainingSec); err != nil {
+			return err
+		}
+		a.UpdatedAt = time.Unix(0, upd)
+		s.Attempts[a.TestID] = a
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load attempts: %w", err)
 	}
 
-	if rows, qerr := db.Query(`SELECT id, test_id, title, section, raw_score, total, band, duration_sec, completed_at, by_type FROM practice_history ORDER BY completed_at DESC`); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				rec PracticeRecord
-				ts  int64
-				bt  string
-			)
-			if rows.Scan(&rec.ID, &rec.TestID, &rec.Title, &rec.Section, &rec.RawScore, &rec.Total, &rec.Band, &rec.DurationSec, &ts, &bt) == nil {
-				rec.CompletedAt = time.Unix(0, ts)
-				if bt != "" && bt != "null" && bt != "{}" {
-					_ = json.Unmarshal([]byte(bt), &rec.ByType)
-				}
-				s.History = append(s.History, rec)
-			}
+	if err := readRows(db, `SELECT id, test_id, title, section, raw_score, total, band, duration_sec, completed_at, by_type,
+		COALESCE(questions_sha256,''), COALESCE(content_sha256,''), response
+		FROM practice_history LEFT JOIN submissions ON record_id=id ORDER BY completed_at DESC`, func(rows *sql.Rows) error {
+		var rec PracticeRecord
+		var ts int64
+		var bt []byte
+		if err := rows.Scan(&rec.ID, &rec.TestID, &rec.Title, &rec.Section, &rec.RawScore, &rec.Total, &rec.Band, &rec.DurationSec, &ts, &bt,
+			&rec.QuestionsSHA256, &rec.ContentSHA256, &rec.Submission); err != nil {
+			return err
 		}
+		rec.CompletedAt = time.Unix(0, ts)
+		if err := json.Unmarshal(bt, &rec.ByType); err != nil {
+			return err
+		}
+		s.History = append(s.History, rec)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load practice history: %w", err)
 	}
 
-	if rows, qerr := db.Query(`SELECT id, word, context, note, test_id, test_title, mastered, created_at FROM vocab ORDER BY created_at DESC`); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				v        VocabItem
-				mastered int
-				ts       int64
-			)
-			if rows.Scan(&v.ID, &v.Word, &v.Context, &v.Note, &v.TestID, &v.TestTitle, &mastered, &ts) == nil {
-				v.Mastered = mastered != 0
-				v.CreatedAt = time.Unix(0, ts)
-				s.Vocab = append(s.Vocab, v)
-			}
+	return readRows(db, `SELECT id, word, context, note, test_id, test_title, mastered, created_at FROM vocab ORDER BY created_at DESC`, func(rows *sql.Rows) error {
+		var v VocabItem
+		var mastered int
+		var ts int64
+		if err := rows.Scan(&v.ID, &v.Word, &v.Context, &v.Note, &v.TestID, &v.TestTitle, &mastered, &ts); err != nil {
+			return err
 		}
-	}
-
-	return s, nil
+		v.Mastered = mastered != 0
+		v.CreatedAt = time.Unix(0, ts)
+		s.Vocab = append(s.Vocab, v)
+		return nil
+	})
 }
 
 func mustJSON(v any, fallback string) string {
@@ -251,9 +280,10 @@ func (s *AppState) Save() error {
 	defer func() { _ = tx.Rollback() }()
 
 	metaPairs := [][2]string{
-		{"schema_version", "1"},
+		{"schema_version", "2"},
 		{"candidate_id", s.CandidateID},
 		{"catalog_urls", mustJSON(s.CatalogURLs, "[]")},
+		{"versions", mustJSON(s.Versions, "{}")},
 		{"settings", mustJSON(s.Settings, "{}")},
 	}
 	for _, kv := range metaPairs {
@@ -294,6 +324,18 @@ func (s *AppState) Save() error {
 		); err != nil {
 			return err
 		}
+		if rec.QuestionsSHA256 != "" {
+			if _, err := tx.Exec(`INSERT INTO submissions(record_id,questions_sha256,content_sha256,response)
+				VALUES(?,?,?,?) ON CONFLICT(record_id) DO UPDATE SET
+				questions_sha256=excluded.questions_sha256, content_sha256=excluded.content_sha256, response=excluded.response
+				WHERE questions_sha256<>excluded.questions_sha256 OR content_sha256<>excluded.content_sha256 OR response IS NOT excluded.response`,
+				rec.ID, rec.QuestionsSHA256, rec.ContentSHA256, rec.Submission); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM submissions WHERE record_id NOT IN (SELECT id FROM practice_history)`); err != nil {
+		return err
 	}
 
 	if _, err := tx.Exec(`DELETE FROM vocab`); err != nil {

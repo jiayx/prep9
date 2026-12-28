@@ -33,7 +33,18 @@ A catalog is a lightweight JSON index hosted at any HTTP(S) URL (e.g. Cloudflare
 }
 ```
 
+Use an RFC 3339 timestamp in `updatedAt` for the time the catalog was generated. Keep each pack's `id` stable across updates. The reading publisher adds `facets` for `Part`, `Frequency` (高频, 中频 or 低频) and `Month` (YYYY-MM) to both the catalog entry and its manifest.
+
+### Comparing revisions
+
+- `sha256` is the lowercase hexadecimal SHA-256 of the final ZIP. The client verifies it before installation.
+- `contentSha256` identifies the exact test and review files. Exclude `manifest.json` and hidden files. For each file in ascending UTF-8 path order, concatenate its pack-relative path, one zero byte and the 32 raw bytes of its SHA-256 digest. Hash the concatenation with SHA-256 and use lowercase hex.
+- `questionsSha256` identifies the assessed material. For single-passage reading packs, use the same path-and-digest algorithm on all `images/` files and a virtual file named `reading`. Its content is the reading section encoded as compact UTF-8 JSON with sorted keys. Omit passage subtitles, group IDs and layouts, and question explanations. Strip the trailing ` _____` from matching prompts. See `question_digest` in [the publisher](scripts/build_ielts_practice_packs.py).
+
+Include the two revision hashes in both the catalog entry and the manifest when publishing them. The client derives them from the installed files and checks any supplied values. The same exercise can keep its draft when only explanations or metadata change.
+
 ### Supported `kind` Values
+- `reading-passage` for one reading passage with its question groups.
 - `full-test`: Full Listening + Reading + Writing mock test (40 L + 40 R + 2 W tasks).
 - `reading-pack`: Reading-only practice pack (e.g. single or multiple high-frequency reading passages).
 - `listening-pack`: Listening-only practice pack.
@@ -62,6 +73,8 @@ cam11-t1.zip
 All media paths inside `test.json` are **pack-relative** (e.g. `"audio/p1.mp3"`, `"images/l2-map.png"`). Set each listening part's `audioUrl` to its recording. Omitting it leaves the part without audio.
 
 Give each matching question its own `options` list. Put each labelled explanation section on a separate line. For Writing Task 1, use `visual.tables` for any number of tables, including a single table. Each item contains its own `title`, `headers` and `rows`.
+
+Use `layout` set to `notes` or `flowchart` with a `notesBlocks` array for structured reading notes. Each block has a `heading` and a list of `bullets`. Keep unnumbered lines in order. Place a marker such as `{{7}}` in the heading or bullet where the answer belongs, directly beside its context. Keep the corresponding question in `questions` for grading.
 
 ### `manifest.json`
 ```json

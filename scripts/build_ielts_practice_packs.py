@@ -12,12 +12,12 @@ Usage:
 """
 
 import argparse
+import copy
 import hashlib
 import html
 import json
 import os
 import re
-import shutil
 import sys
 import zipfile
 from datetime import datetime, timezone
@@ -145,8 +145,12 @@ def extract_manifest_json(manifest_path: Path):
 # ---------------------------------------------------------------------------
 
 Q_NUM_RE = re.compile(r"q(\d+)", re.IGNORECASE)
-LEADING_QNUM_RE = re.compile(r"^\s*(\d{1,2})\s*[.):]?\s*")
-PARA_LABEL_RE = re.compile(r"^\s*([A-Z])\s+(.+)$")
+LEADING_QNUM_RE = re.compile(r"^\s*(\d{1,2})(?!\d)\s*[.):]?\s*")
+
+
+def strip_question_number(text, qn):
+    match = LEADING_QNUM_RE.match(text)
+    return text[match.end():].strip() if match and int(match[1]) == qn else text.strip()
 
 
 def qid_to_num(qid: str) -> int:
@@ -156,48 +160,45 @@ def qid_to_num(qid: str) -> int:
 
 def parse_passage(exam: dict, media_dir: Path, copied_images: dict):
     blocks = exam.get("passage", {}).get("blocks", [])
-    html_str = "\n".join(b.get("html", "") for b in blocks if b.get("html"))
+    html_str = "\n".join(block.get("html") or block.get("bodyHtml") or "" for block in blocks)
     dom = parse_html(html_str)
-
-    meta = exam.get("meta", {})
-    title = clean_ws(meta.get("title", exam.get("examId", "")))
+    title = clean_ws(exam.get("meta", {}).get("title", exam.get("examId", "")))
     time_advice = "You should spend about 20 minutes on this passage."
-
-    # Prefer English <h3> inside passage if present
-    for h3 in dom.find_all("h3"):
-        t = clean_ws(h3.full_text())
-        if t:
-            title = t
-            break
-
+    subtitle = ""
     paragraphs = []
-    for p in dom.find_all("p"):
-        txt = clean_ws(p.full_text())
-        if not txt:
+    pending_label = ""
+    for node in dom.walk():
+        if node.tag not in ("h3", "h4", "h5", "p") and "footnote" not in node.classes():
             continue
-        if txt.lower().startswith("you should spend about"):
-            time_advice = txt
+        text = clean_ws(node.full_text())
+        if not text:
             continue
-        # Extract leading bold paragraph label ("A", "B", ...) if present
-        label = ""
-        if p.children and p.children[0].tag in ("strong", "b"):
-            lbl_txt = clean_ws(p.children[0].full_text())
-            if re.fullmatch(r"[A-Z]", lbl_txt):
-                label = lbl_txt
-                rest = clean_ws("".join(ch.full_text() for ch in p.children[1:]))
-                if rest:
-                    txt = rest
-        if not label:
-            m = PARA_LABEL_RE.match(txt)
-            if m and len(m.group(2)) > 25:
-                label, txt = m.group(1), m.group(2)
-        paragraphs.append({"label": label, "text": txt} if label else {"text": txt})
+        if text.lower().startswith("you should spend about"):
+            time_advice = text
+            continue
+        if node.tag == "h3":
+            title = text
+            continue
+        if node.tag in ("h4", "h5"):
+            if re.fullmatch(r"[A-Z]", text):
+                pending_label = text
+                continue
+            if not paragraphs:
+                subtitle = (subtitle + "\n" + text).strip()
+                continue
 
-    # Fallback if passage used <div> blocks instead of <p>
+        # A plain initial "A" or "I" is part of the sentence. Source labels
+        # are explicitly marked up, either inline or on the preceding line.
+        label, pending_label = pending_label, ""
+        first = next((ch for ch in node.children if clean_ws(ch.full_text())), None)
+        if first and (first.tag in ("strong", "b") or "paragraph-label" in first.classes()):
+            marker = clean_ws(first.full_text())
+            if re.fullmatch(r"[A-Z]", marker) and text != marker:
+                label = marker
+                text = text[len(marker):].strip()
+        paragraphs.append({"label": label, "text": text} if label else {"text": text})
     if not paragraphs:
-        fallback = clean_ws(dom.full_text())
-        if fallback:
-            paragraphs.append({"text": fallback})
+        raise ValueError("missing reading passage")
 
     # Extract passage paragraph dropzone labels (e.g. data-question="q1" data-paragraph="A" -> "Paragraph A")
     qmap = build_qmap(exam)
@@ -214,7 +215,7 @@ def parse_passage(exam: dict, media_dir: Path, copied_images: dict):
         if src:
             copy_media_asset(src, media_dir, copied_images)
 
-    return title, time_advice, paragraphs, para_drop_prompts
+    return title, subtitle, time_advice, paragraphs, para_drop_prompts
 
 
 def copy_media_asset(src: str, media_dir: Path, copied_images: dict) -> str:
@@ -277,10 +278,14 @@ def extract_explanations(exp_obj: dict) -> dict:
         # Fallback for group-level explanations (e.g. multi-select Questions 21-22 where items == [])
         grp_text = clean_multiline(grp.get("text", ""))
         qrange = grp.get("questionRange") or {}
-        if grp_text and qrange.get("start") and qrange.get("end"):
-            for n in range(int(qrange["start"]), int(qrange["end"]) + 1):
-                if n not in out:
-                    out[n] = grp_text
+        start, end = qrange.get("start"), qrange.get("end")
+        if not start and not grp.get("items"):
+            m = re.search(r"\bQuestions?\s+(\d+)\s*(?:and|[-–—])\s*(\d+)", grp.get("sectionTitle", ""), re.I)
+            if m:
+                start, end = m.groups()
+        if grp_text and start and end:
+            for n in range(int(start), int(end) + 1):
+                out.setdefault(n, grp_text)
     return out
 
 
@@ -288,10 +293,11 @@ def build_qmap(exam: dict) -> dict:
     """Map raw questionId (e.g. 'q5') -> display question number (e.g. 31)."""
     qmap = {}
     for k, v in (exam.get("questionDisplayMap") or {}).items():
-        try:
-            qmap[k.lower()] = int(str(v).strip())
-        except ValueError:
-            pass
+        value = str(v).strip()
+        m = re.fullmatch(r"(\d+)(?:\s*[-–—]\s*(\d+))?", value)
+        if not m:
+            raise ValueError(f"invalid display number {value!r}")
+        qmap[k.lower()] = int(m[1])
     return qmap
 
 
@@ -358,27 +364,151 @@ def node_text_with_blanks(node: Node, qnums_iter: list, qmap: dict) -> str:
     return "".join(node_text_with_blanks(ch, qnums_iter, qmap) for ch in node.children)
 
 
+def clean_blank_line(text):
+    # Remove printed question numbers immediately beside their input control.
+    text = re.sub(r"\b(\d+)\s+([$£€]?\s*)\{\{\1\}\}", r"\2{{\1}}", text)
+    return clean_ws(re.sub(r"\s+([.,;:!?])", r"\1", text))
+
+
 def format_blank_sentence(text: str, target_qn: int) -> str:
-    """Given text with {{N}} blank markers, extract the sentence containing {{target_qn}}."""
-    # Split into sentences if there are multiple sentences
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    chosen = text
+    """Keep a short-answer question with the input that follows its '?'."""
     marker = f"{{{{{target_qn}}}}}"
-    for sent in sentences:
-        if marker in sent:
-            chosen = sent
-            break
-    # Replace target blank with _____ and any other blanks in the same sentence with [N]
-    out = chosen.replace(marker, "_____")
-    out = re.sub(r"\{\{(\d+)\}\}", r"[\1]", out)
-    # Remove duplicate leading question number right before _____ (e.g. "5 _____")
-    out = re.sub(rf"\b{target_qn}\s+_____", "_____", out)
-    # Clean spacing before punctuation
-    out = re.sub(r"\s+([.,;:!?])", r"\1", out)
-    return clean_ws(out)
+    chosen = clean_blank_line(text)
+    if len(re.findall(r"\{\{\d+\}\}", chosen)) > 1:
+        for sentence in re.split(r"(?<=[.!?])\s+", chosen):
+            if marker in sentence and re.search("[A-Za-z]{3}", sentence):
+                chosen = sentence
+                break
+    chosen = re.sub(rf"^{target_qn}[.):]?\s+", "", chosen)
+    return re.sub(r"\{\{(\d+)\}\}", r"[\1]", chosen.replace(marker, "_____"))
 
 
-def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_drop_prompts: dict, qmap: dict, media_dir: Path, copied_images: dict):
+def note_lines(node, qmap):
+    """Flatten only block boundaries. A parent <li> can introduce a nested list."""
+    inline = []
+
+    def row():
+        line = clean_blank_line("".join(inline)).lstrip("•– ")
+        inline.clear()
+        bold = any(ch.tag in ("strong", "b") and clean_ws(ch.full_text()) == line for ch in node.children)
+        if line and line != "↓":
+            yield node.tag in ("h3", "h4", "h5", "h6") or bold or "section-title" in node.classes(), line
+
+    for child in node.children:
+        if child.tag in ("div", "li", "ul", "ol", "p", "h3", "h4", "h5", "h6", "br"):
+            yield from row()
+            yield from note_lines(child, qmap)
+        else:
+            inline.append(node_text_with_blanks(child, [], qmap))
+    yield from row()
+
+
+def parse_notes(dom, title, qmap, qnums):
+    """Keep all context between blanks, including dates and steps with no input."""
+    instructions = []
+    rows = []
+    for heading, text in note_lines(dom, qmap):
+        if not rows:
+            if text == title or re.fullmatch(r"Questions(?:\s+\d+\s*[–—-]\s*\d+)?", text):
+                continue
+            if re.match(r"^(?:Complete the |Choose |Write )", text, re.I) and "{{" not in text:
+                instructions.append(text)
+                continue
+        rows.append((heading, text))
+
+    years = re.compile(r"\d{4}(?:\s*[-–—]\s*\d{4})?")
+    timeline = any(years.fullmatch(line) for _, line in rows)
+    blocks = []
+    prompts = {}
+    i = 0
+    while i < len(rows):
+        heading, text = rows[i]
+        i += 1
+        # Some timelines put a year (or its blank) and its event into separate paragraphs.
+        if timeline and (years.fullmatch(text) or re.fullmatch(r"\{\{\d+\}\}", text)):
+            heading = True
+            if i < len(rows) and not rows[i][0] and "{{" not in rows[i][1] and not years.fullmatch(rows[i][1]):
+                text += " — " + rows[i][1]
+                i += 1
+        if heading or not blocks:
+            blocks.append({"heading": text if heading else "", "bullets": []})
+        block = blocks[-1]
+        if not heading:
+            block["bullets"].append(text)
+        # One score slot can have a pair of text inputs in the same sentence.
+        for token in dict.fromkeys(re.findall(r"\{\{(\d+)\}\}", text)):
+            number = int(token)
+            if number in prompts:
+                raise ValueError(f"duplicate input for Q{number}")
+            label = format_blank_sentence(text, number)
+            if not re.search(r"[A-Za-z]{3}", label):
+                if heading and i < len(rows):
+                    label = format_blank_sentence(f"{text} — {rows[i][1]}", number)
+                else:
+                    context = block["heading"] or title
+                    label = format_blank_sentence(f"{context} — {text}", number)
+            prompts[number] = label
+    if list(prompts) != qnums:
+        raise ValueError(f"note inputs {list(prompts)} do not match questions {qnums}")
+    return " ".join(instructions), blocks, prompts
+
+
+def question_sections(group):
+    """Some source records wrap several unrelated exercises in one HTML field."""
+    root = parse_html((group.get("leadHtml") or "") + "\n" + (group.get("bodyHtml") or ""))
+    sections = root.find_all(cls="question-group")
+    if len(sections) < 2:
+        yield group, root
+        return
+    consumed = []
+    for index, section in enumerate(sections, 1):
+        controls = {el.attr("data-question") or el.attr("name") or el.attr("id")
+                    for el in section.walk() if el.tag in ("input", "select") or is_drop_target(el)}
+        ids = [key for key in group["questionIds"] if key in controls]
+        if not ids:
+            raise ValueError(f"no controls for exercise {index}")
+        consumed.extend(ids)
+        radios = [node for node in section.find_all("input") if node.attr("type") == "radio"]
+        kind = "single_choice" if radios and not section.find_all("table", cls="matching-table") else "short_answer"
+        yield dict(group, groupId=f"{group['groupId']}-{index}", questionIds=ids, kind=kind), section
+    if consumed != group["questionIds"]:
+        raise ValueError("exercise controls do not match the source question order")
+
+
+def labelled_choices(dom, values):
+    """Read shared definitions when each individual radio/select only contains a letter."""
+    for box in dom.walk():
+        if box.tag not in ("ul", "ol", "div"):
+            continue
+        labels = {}
+        lines = []
+        current = ""
+        for ch in box.children:
+            if ch.tag in ("li", "p") and not ch.find_all("input") and not ch.find_all("select"):
+                txt = clean_ws(ch.full_text())
+                key = ch.attr("data-letter")
+                if not key and box.tag == "ol" and box.attr("type") == "A":
+                    key = chr(ord("A") + len(lines))
+                lines.append(f"{key} {txt}" if key else txt)
+            elif ch.tag == "br":
+                lines.append(clean_ws(current))
+                current = ""
+            elif ch.tag in ("", "strong", "b", "span"):
+                current += ch.full_text()
+        if current:
+            lines.append(clean_ws(current))
+        for line in lines:
+            m = re.fullmatch(r"([A-Z]|[ivxIVX]{1,5})[.):]?\s+(.+)", line)
+            if m and m[1] in values:
+                labels[m[1]] = m[2]
+        if len(labels) >= 2 and labels.keys() == values and not all(
+            text.casefold() in (f"paragraph {k}".casefold(), f"section {k}".casefold()) for k, text in labels.items()
+        ):
+            return labels
+    return {}
+
+
+def parse_question_group(g, dom, answer_key, explanations, para_drop_prompts, qmap, media_dir, copied_images):
     gid = g.get("groupId", "group")
     raw_kind = (g.get("kind") or "").lower()
     qids = g.get("questionIds", [])
@@ -386,9 +516,6 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
     if not qnums:
         return None
     qnums_set = set(qnums)
-
-    raw_html = ((g.get("leadHtml") or "") + "\n" + (g.get("bodyHtml") or "")).strip()
-    dom = parse_html(raw_html)
 
     # Title
     title = ""
@@ -482,6 +609,11 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                 seen_keys.add(key)
                 ref_items.append({"key": key, "text": txt})
 
+    if not ref_items:
+        for item in dom.find_all("li"):
+            if key := item.attr("data-letter"):
+                ref_items.append({"key": key, "text": clean_ws(item.full_text())})
+
     # Detect matching-table headers (e.g. A..J)
     table_match_opts = []
     for tbl in dom.find_all("table", cls="matching-table"):
@@ -490,12 +622,20 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             t = clean_ws(th.full_text())
             if re.fullmatch(r"[A-Za-z]{1,2}|[ivxIVX]{1,4}", t):
                 table_match_opts.append({"value": t, "label": t})
+            elif label := re.fullmatch(r"([A-Z])[.)]\s+(.+)", t):
+                table_match_opts.append({"value": label[1], "label": t})
+                ref_items.append({"key": label[1], "text": label[2]})
 
     # Determine Prep9 question type & official Inspera layout
     has_checkboxes = sum(1 for inp in dom.find_all("input") if inp.attr("type", "").lower() == "checkbox") >= 2
     q_type = "fill"
     layout = ""
-    if "true_false" in raw_kind or "tfng" in raw_kind:
+    radio_values = {el.attr("value").strip().upper() for el in dom.find_all("input") if el.attr("type") == "radio"}
+    if radio_values == {"TRUE", "FALSE", "NOT GIVEN"}:
+        q_type = "tfng"
+    elif radio_values == {"YES", "NO", "NOT GIVEN"}:
+        q_type = "ynng"
+    elif "true_false" in raw_kind or "tfng" in raw_kind:
         q_type = "tfng"
     elif "yes_no" in raw_kind or "ynng" in raw_kind:
         q_type = "ynng"
@@ -523,6 +663,11 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
     # Extract per-question prompts & options from DOM
     prompts_by_num = {}
     options_by_num = {}
+    for line in dom.find_all(cls="matching-option"):
+        text = clean_ws(line.full_text())
+        m = LEADING_QNUM_RE.match(text)
+        if m and int(m[1]) in qnums_set:
+            prompts_by_num[int(m[1])] = text[m.end():].strip()
 
     # 1. Matching table rows
     for tbl in dom.find_all("table", cls="matching-table"):
@@ -540,7 +685,7 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             if not qn and m:
                 qn = int(m.group(1))
             if qn:
-                prompt_txt = first_txt[m.end():].strip() if m else first_txt
+                prompt_txt = strip_question_number(first_txt, qn)
                 if prompt_txt:
                     prompts_by_num[qn] = prompt_txt
 
@@ -571,6 +716,8 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             continue
         add_container(li)
     for div in dom.find_all("div"):
+        if div.classes() & {"mcq-option", "mcq-options", "mcq-group"}:
+            continue
         did = div.attr("id").lower()
         if re.match(r"^q\d+-section$", did):
             add_container(div)
@@ -580,6 +727,11 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         if ctrls:
             q_ids_in_div = {resolve_qnum(c.attr("name") or c.attr("id") or c.attr("data-question"), qmap) for c in ctrls}
             q_ids_in_div.discard(0)
+            if len(q_ids_in_div) == 1 and any(ch.tag == "p" for ch in div.children) and any(
+                ch.classes() & {"mcq-options", "mcq-group"} for ch in div.children
+            ):
+                add_container(div)
+                continue
             if len(q_ids_in_div) == 1 and not any(
                 (ch.tag == "div" and (ch.find_all("select") or any(i.attr("type", "").lower() == "radio" for i in ch.find_all("input"))) and len(clean_ws(ch.full_text())) > 20)
                 for ch in div.children
@@ -627,13 +779,13 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             raw_line = clean_ws(node_text_with_blanks(div, list(qnums), qmap))
             p_txt = format_blank_sentence(raw_line, qn) if qn else re.sub(r"\{\{\d+\}\}", "_____", raw_line)
         else:
-            p_txt = clean_ws(div.full_text())
+            p_txt = clean_ws(div.full_text(skip_tags={"label"}))
         if not qn and p_txt:
             m = LEADING_QNUM_RE.match(p_txt)
             if m:
                 qn = int(m.group(1))
         if qn and qn not in prompts_by_num and p_txt:
-            cleaned_p = LEADING_QNUM_RE.sub("", p_txt, count=1).strip()
+            cleaned_p = strip_question_number(p_txt, qn)
             if cleaned_p:
                 prompts_by_num[qn] = cleaned_p
 
@@ -701,7 +853,7 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             p_txt = clean_ws(" ".join(parts))
             # Strip trailing standalone question number (e.g. "Paragraph A 1" -> "Paragraph A")
             p_txt = re.sub(rf"\s+{qn}\s*$", "", p_txt).strip()
-            p_txt = LEADING_QNUM_RE.sub("", p_txt, count=1).strip()
+            p_txt = strip_question_number(p_txt, qn)
             if p_txt:
                 prompts_by_num[qn] = p_txt
 
@@ -790,16 +942,44 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             if qn in qnums_set and qn not in prompts_by_num:
                 prompts_by_num[qn] = format_blank_sentence(line_txt, qn)
 
+    notes = []
+    note_kind = re.search(r"complete the (notes|flow[- ]?chart)\b", title + " " + instruction, re.I)
+    if q_type == "fill" and not table_data and not image_url and note_kind:
+        layout = "notes" if note_kind[1].lower() == "notes" else "flowchart"
+        instruction, notes, prompts_by_num = parse_notes(dom, title, qmap, qnums)
+
     # Build ExamQuestion list
     match_opts = table_match_opts or [{"value": it["key"], "label": f"{it['key']} {it['text']}"} for it in ref_items]
+    first_opts = options_by_num.get(qnums[0], match_opts)
+    if not ref_items and first_opts and all(o["value"] == o["label"] for o in first_opts):
+        labels = labelled_choices(dom, {o["value"] for o in first_opts})
+        if labels:
+            ref_items = [{"key": o["value"], "text": labels[o["value"]]} for o in first_opts]
+            for opts in [match_opts, *options_by_num.values()]:
+                for opt in opts:
+                    if opt["value"] in labels and opt["label"] == opt["value"]:
+                        opt["label"] = opt["value"] + " " + labels[opt["value"]]
+
+    keys_by_text = {item["text"].casefold(): item["key"] for item in ref_items}
+    keys = {item["key"].casefold() for item in ref_items}
     questions = []
     for qid, qn in zip(qids, qnums):
         ans = normalize_answers(answer_key.get(qid))
+        if q_type == "match" and keys and len(keys_by_text) == len(ref_items):
+            ans = [v if v.casefold() in keys else keys_by_text.get(v.casefold(), v) for v in ans]
         prompt = prompts_by_num.get(qn) or para_drop_prompts.get(qn, "")
         if not prompt and q_type == "match" and ("heading" in raw_kind or "heading" in pool_title.lower()):
             prompt = f"Paragraph {chr(ord('A') + (qn - qnums[0]))}"
-        if not prompt:
-            prompt = f"Question {qn}"
+        if not prompt or not ans:
+            raise ValueError(f"Q{qn} missing prompt or answer")
+        if q_type == "fill" and not (image_url or table_data) and not re.search("[A-Za-z]{3}", prompt):
+            raise ValueError(f"Q{qn} blank has no context")
+        if q_type == "fill" and not (image_url or table_data) and "_____" not in prompt:
+            raise ValueError(f"Q{qn} cannot find input position")
+        if q_type in ("tfng", "ynng"):
+            choices = {"TRUE", "FALSE"} if q_type == "tfng" else {"YES", "NO"}
+            if not all(value.upper() in choices | {"NOT GIVEN"} for value in ans):
+                raise ValueError(f"Q{qn} inconsistent true/false or yes/no controls")
 
         q_obj = {
             "number": qn,
@@ -813,6 +993,10 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             q_obj["options"] = match_opts
         if qn in explanations:
             q_obj["explanation"] = explanations[qn]
+        if q_type in ("match", "mcq", "multi"):
+            options = {o["value"].casefold() for o in q_obj.get("options", [])}
+            if len(options) < 2 or not all(v.casefold() in options for v in ans):
+                raise ValueError(f"Q{qn} answer is unavailable in the option list")
         questions.append(q_obj)
 
     grp_obj = {
@@ -829,9 +1013,41 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         grp_obj["imageUrl"] = image_url
     if table_data:
         grp_obj["tableData"] = table_data
+    if notes:
+        grp_obj["notesBlocks"] = notes
+    if table_data or notes:
+        lines = table_data["rows"] if table_data else notes
+        slots = {int(n) for n in re.findall(r"\{\{(\d+)\}\}", json.dumps(lines))}
+        if slots != qnums_set:
+            raise ValueError(f"visible blanks {sorted(slots)} do not match questions {sorted(qnums_set)}")
     if ref_items:
         grp_obj["referenceBox"] = {"title": pool_title, "items": ref_items}
     return grp_obj
+
+
+def file_digest(files):
+    """Same uncompressed file identity as internal/pack/revision.go."""
+    result = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        result.update(name.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+    return result.hexdigest()
+
+
+def question_digest(reading, images):
+    # The catalog describes single-passage reading packs. Keep a separate identity
+    # for the exercises so new tags or explanations never discard a draft.
+    reading = copy.deepcopy(reading)
+    for passage in reading["passages"]:
+        passage.pop("subtitle", None)
+        for group in passage["groups"]:
+            group.pop("layout", None)
+            group.pop("id", None)
+            for q in group["questions"]:
+                q.pop("explanation", None)
+                if q["type"] == "match":
+                    q["prompt"] = q["prompt"].removesuffix(" _____")
+    canonical = json.dumps(reading, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return file_digest({"reading": canonical, **images})
 
 
 def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manifest_meta: dict, out_dir: Path):
@@ -840,20 +1056,38 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
     explanations = extract_explanations(exp)
 
     copied_images = {}
-    title, time_advice, paragraphs, para_drop_prompts = parse_passage(exam, media_dir, copied_images)
+    title, subtitle, time_advice, paragraphs, para_drop_prompts = parse_passage(exam, media_dir, copied_images)
 
     qmap = build_qmap(exam)
     answer_key = exam.get("answerKey", {})
     groups = []
     total_q = 0
-    for g in exam.get("questionGroups", []):
-        grp = parse_question_group(g, answer_key, explanations, para_drop_prompts, qmap, media_dir, copied_images)
-        if grp and grp["questions"]:
+    numbers = set()
+    consumed = []
+    for source in exam.get("questionGroups", []):
+        for g, dom in question_sections(source):
+            grp = parse_question_group(g, dom, answer_key, explanations, para_drop_prompts, qmap, media_dir, copied_images)
+            if not grp or len(grp["questions"]) != len(g["questionIds"]):
+                raise ValueError(f"missing questions in {g.get('groupId')}")
+            consumed.extend(g["questionIds"])
+            # A single checkbox group may span several separately scored answer slots.
+            if len(grp["questions"]) == 1:
+                q = grp["questions"][0]
+                raw = str(exam.get("questionDisplayMap", {}).get(g["questionIds"][0], ""))
+                span = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", raw.strip())
+                if span:
+                    slots = range(int(span[1]), int(span[2]) + 1)
+                    if q["type"] != "multi" or len(q["answers"]) != len(slots):
+                        raise ValueError(f"unresolved question range {raw}")
+                    grp["questions"] = [dict(q, number=qn, answers=[v]) for qn, v in zip(slots, q["answers"])]
             groups.append(grp)
             total_q += len(grp["questions"])
+            numbers.update(q["number"] for q in grp["questions"])
 
     if not groups or total_q == 0:
         raise ValueError(f"{exam_id}: no questions parsed")
+    if len(numbers) != total_q or sorted(consumed) != sorted(answer_key):
+        raise ValueError(f"{exam_id}: duplicate or missing questions")
 
     meta = exam.get("meta", {})
     cat = (meta.get("category") or manifest_meta.get("category") or "P1").upper()
@@ -888,6 +1122,7 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
                 {
                     "partNumber": 1,
                     "title": title,
+                    **({"subtitle": subtitle} if subtitle else {}),
                     "timeAdvice": time_advice,
                     "paragraphs": paragraphs,
                     "groups": groups,
@@ -901,6 +1136,9 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
         },
     }
 
+    images = {name: path.read_bytes() for name, path in copied_images.items()}
+    files = {"test.json": json.dumps(test_json, ensure_ascii=False, indent=2).encode(), **images}
+    content_hash = file_digest(files)
     manifest_json = {
         "schemaVersion": 1,
         "id": exam_id,
@@ -909,35 +1147,29 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
         "testNumber": part_num,
         "title": display_title,
         "year": 2026,
-        "version": "1.0.0",
+        "version": "1.0.0+" + content_hash[:12],
+        "contentSha256": content_hash,
+        "questionsSha256": question_digest(test_json["reading"], images),
         "tags": tags,
         "facets": facets,
     }
 
     zip_path = out_dir / f"{exam_id}.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest_json, ensure_ascii=False, indent=2))
-        zf.writestr("test.json", json.dumps(test_json, ensure_ascii=False, indent=2))
-        for rel, src_path in copied_images.items():
-            zf.write(src_path, rel)
+    files["manifest.json"] = json.dumps(manifest_json, ensure_ascii=False, indent=2).encode()
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for name, data in sorted(files.items()):
+            # Never inherit checkout times or the CI host's filesystem metadata.
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            zf.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
 
     raw_bytes = zip_path.read_bytes()
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
-    return {
-        "id": exam_id,
-        "kind": "reading-passage",
-        "book": manifest_json["book"],
-        "testNumber": part_num,
-        "title": display_title,
-        "year": 2026,
-        "version": "1.0.0",
-        "sizeBytes": len(raw_bytes),
-        "sha256": sha256,
-        "downloadUrl": f"{exam_id}.zip",
-        "tags": tags,
-        "facets": facets,
-    }
+    entry = manifest_json.copy()
+    del entry["schemaVersion"]
+    return dict(entry, sizeBytes=len(raw_bytes), sha256=sha256, downloadUrl=zip_path.name)
 
 
 def main():
@@ -967,6 +1199,8 @@ def main():
         exam_ids = sorted(
             p.stem for p in exams_dir.glob("*.js") if p.stem != "manifest"
         )
+        if not manifest_map or set(manifest_map) != set(exam_ids):
+            sys.exit("ERROR: reading exam manifest and available exams differ")
     if args.limit > 0:
         exam_ids = exam_ids[: args.limit]
 
@@ -983,6 +1217,10 @@ def main():
         except Exception as exc:
             failures.append((eid, str(exc)))
 
+    if failures or not entries:
+        for eid, err in failures[:10]:
+            print(f"  ERROR {eid}: {err}", file=sys.stderr)
+        sys.exit(f"Aborting catalog build ({len(failures)} failed)")
     catalog = {
         "schemaVersion": 1,
         "sourceName": "IELTS Reading Practice (sallowayma-git)",
@@ -993,10 +1231,6 @@ def main():
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"Built {len(entries)} packs ({len(failures)} failed) -> {catalog_path}")
-    for eid, err in failures[:10]:
-        print(f"  WARN {eid}: {err}", file=sys.stderr)
-    if len(entries) == 0:
-        sys.exit(1)
 
 
 if __name__ == "__main__":

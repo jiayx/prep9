@@ -4,6 +4,7 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
 	"syscall/js"
 )
 
@@ -63,7 +64,7 @@ func Load(path string) (*AppState, error) {
 		return s, nil
 	}
 	if err := json.Unmarshal([]byte(raw), s); err != nil {
-		return newDefaultState(path), nil
+		return nil, fmt.Errorf("load local practice history: %w", err)
 	}
 	s.filePath = path
 	if s.CandidateID == "" {
@@ -82,10 +83,15 @@ func Load(path string) (*AppState, error) {
 	return s, nil
 }
 
-func (s *AppState) Save() error {
+func (s *AppState) Save() (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("browser storage: %v", p)
+		}
+	}()
 	ls := js.Global().Get("localStorage")
 	if ls.IsUndefined() || ls.IsNull() {
-		return nil
+		return fmt.Errorf("local storage unavailable")
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {

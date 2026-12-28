@@ -42,16 +42,19 @@ type TypeStat struct {
 }
 
 type PracticeRecord struct {
-	ID          string              `json:"id"`
-	TestID      string              `json:"testId"`
-	Title       string              `json:"title"`
-	Section     string              `json:"section"` // "reading" | "listening" | "writing" | "full"
-	RawScore    int                 `json:"rawScore"`
-	Total       int                 `json:"total"`
-	Band        float64             `json:"band"`
-	DurationSec int                 `json:"durationSec"`
-	CompletedAt time.Time           `json:"completedAt"`
-	ByType      map[string]TypeStat `json:"byType,omitempty"`
+	ID              string              `json:"id"`
+	TestID          string              `json:"testId"`
+	Title           string              `json:"title"`
+	Section         string              `json:"section"` // "reading" | "listening" | "writing" | "full"
+	RawScore        int                 `json:"rawScore"`
+	Total           int                 `json:"total"`
+	Band            float64             `json:"band"`
+	DurationSec     int                 `json:"durationSec"`
+	CompletedAt     time.Time           `json:"completedAt"`
+	ByType          map[string]TypeStat `json:"byType,omitempty"`
+	QuestionsSHA256 string              `json:"questionsSha256,omitempty"`
+	ContentSHA256   string              `json:"contentSha256,omitempty"`
+	Submission      []byte              `json:"submission,omitempty"`
 }
 
 type VocabItem struct {
@@ -90,6 +93,7 @@ type AppState struct {
 	CatalogURLs []string           `json:"catalogUrls"`
 	Settings    DisplaySettings    `json:"settings"`
 	Attempts    map[string]Attempt `json:"attempts"`
+	Versions    map[string]string  `json:"versions,omitempty"`
 	History     []PracticeRecord   `json:"history,omitempty"`
 	Vocab       []VocabItem        `json:"vocab,omitempty"`
 	filePath    string
@@ -149,6 +153,7 @@ func (s *AppState) ImportFrom(path string) error {
 	}
 	if incoming.Attempts != nil {
 		s.Attempts = incoming.Attempts
+		s.Versions = incoming.Versions
 	}
 	if incoming.History != nil {
 		s.History = incoming.History
@@ -181,11 +186,25 @@ func (s *AppState) normalizeLocalTimes() {
 
 func (s *AppState) LatestRecord(testID string) *PracticeRecord {
 	var best *PracticeRecord
+	var previous *PracticeRecord
 	for i := range s.History {
 		rec := &s.History[i]
-		if rec.TestID == testID {
-			if best == nil || rec.CompletedAt.After(best.CompletedAt) {
-				best = rec
+		if rec.TestID != testID {
+			continue
+		}
+		if rec.QuestionsSHA256 == s.Versions[testID] && (best == nil || rec.CompletedAt.After(best.CompletedAt)) {
+			best = rec
+		}
+		if len(rec.Submission) != 0 && (previous == nil || rec.CompletedAt.After(previous.CompletedAt)) {
+			previous = rec
+		}
+	}
+	// An unchanged sheet may have been carried across a layout correction.
+	// Match the exact saved sheet, and never rewrite its original revision.
+	if best == nil && previous != nil {
+		if att, ok := s.Attempts[testID]; ok && !att.UpdatedAt.IsZero() {
+			if saved, err := previous.Restore(); err == nil && saved.Attempt.UpdatedAt.Equal(att.UpdatedAt) {
+				return previous
 			}
 		}
 	}
@@ -208,6 +227,9 @@ func (s *AppState) GetOrCreateAttemptWithDurations(testID string, listeningSec, 
 	}
 	a, ok := s.Attempts[testID]
 	if !ok {
+		if s.Attempts == nil {
+			s.Attempts = make(map[string]Attempt)
+		}
 		a = Attempt{
 			TestID:           testID,
 			ListeningAnswers: map[int]string{},
