@@ -83,9 +83,9 @@ func (p *coachPanel) viewArguments(pal ExamPalette, fs float32, practice *argume
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			if away {
 				ui.Text(trial.Source).Style(s.FontSize(14), s.TextColor(pal.ActiveBlue), s.FontWeight(s.Bold))
-				coachText(trial.Question, fs-1, pal.Text)
+				coachText(trial.Question, fs-1, pal.Text).Selectable()
 			} else {
-				coachDetails("查看原题", false, func() { coachText(p.question, fs-1, pal.Text) })
+				coachDetails("查看原题", false, func() { coachText(p.question, fs-1, pal.Text).Selectable() })
 			}
 			coachText("审题　"+trial.Reading, fs-2, pal.TextSecondary)
 			if !away {

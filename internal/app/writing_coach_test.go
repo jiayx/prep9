@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,113 @@ func TestCoachIsOnlyInWritingPractice(t *testing.T) {
 			t.Fatalf("coach visible for %s", section)
 		}
 	}
+}
+
+func checkWritingCopy(t *testing.T, s *ui.Tester, label, want string) {
+	t.Helper()
+	r, ok := s.Find(label)
+	if !ok {
+		t.Fatalf("missing question text %q", label)
+	}
+	s.SetClipboard("")
+	s.ClickAt(ui.Point{X: r.X + 5, Y: r.Y + 9})
+	s.Key(ui.Cmd, ui.KeyA)
+	s.Key(ui.Cmd, ui.KeyC)
+	if got := s.Clipboard(); got != want {
+		t.Fatalf("copied %q, want %q", got, want)
+	}
+}
+
+func TestWritingQuestionCopy(t *testing.T) {
+	for _, mode := range []string{"single", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			a, s := writingScreen(t, mode, nil)
+			const draft = "Only my answer."
+			coachType(t, s, "Writing response", draft)
+			t2 := a.ActiveTest.Writing.Task2
+			checkWritingCopy(t, s, t2.Prompt, t2.Title+"\n"+t2.Prompt+"\n"+t2.Instruction)
+			start, ok := s.Find(t2.Prompt)
+			end, found := s.Find(t2.Instruction)
+			if !ok || !found {
+				t.Fatal("missing Task 2 prompt or instruction")
+			}
+			s.Drag(ui.Point{X: start.X + 1, Y: start.Center().Y}, ui.Point{X: end.X + end.W - 1, Y: end.Center().Y})
+			s.Command("copy")
+			if got := s.Clipboard(); got != t2.Prompt+"\n"+t2.Instruction {
+				t.Fatalf("drag across prompt and instruction copied %q", got)
+			}
+			if err := s.Focus("Writing response"); err != nil {
+				t.Fatal(err)
+			}
+			s.Command("selectAll")
+			s.Command("copy")
+			if s.Clipboard() != draft || a.activeAttempt().WritingTask2 != draft {
+				t.Fatal("question selection interfered with the response")
+			}
+			t1 := &a.ActiveTest.Writing.Task1
+			t1.Visual.ImageURL = "chart.png"
+			a.imgCache[a.Packs.ResolveAsset(a.ActiveTest.ID, t1.Visual.ImageURL)] = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 120, 40)))
+			coachClick(t, s, "Part 1")
+			checkWritingCopy(t, s, t1.Instruction, t1.Title+"\n"+t1.Instruction+"\n"+t1.Visual.Caption)
+			coachClick(t, s, "Click to zoom ⤢")
+			if a.LightboxImageURL != t1.Visual.ImageURL {
+				t.Fatal("copying the prompt disabled diagram zoom")
+			}
+		})
+	}
+}
+
+func TestCoachOriginalQuestionCopy(t *testing.T) {
+	a, s := writingScreen(t, "single", nil)
+	coachClick(t, s, "Writing coach")
+	p := a.practiceCoach()
+	coachClick(t, s, "查看原题")
+	s.Advance(350 * time.Millisecond)
+	checkWritingCopy(t, s, p.question, p.question)
+	coachClick(t, s, "Body 1")
+	coachClick(t, s, "练习论证")
+	coachClick(t, s, "查看原题")
+	s.Advance(350 * time.Millisecond)
+	checkWritingCopy(t, s, p.question, p.question)
+	coachClick(t, s, "换题再练")
+	question := p.training.Peek().current().Question
+	checkWritingCopy(t, s, question, question)
+	coachClick(t, s, "组织语言")
+	coachClick(t, s, "附带题干")
+	checkWritingCopy(t, s, p.question, p.question)
+	coachClick(t, s, "Part 1")
+	coachClick(t, s, "Writing coach")
+	coachClick(t, s, "查看原题")
+	s.Advance(350 * time.Millisecond)
+	p = a.practiceCoach()
+	checkWritingCopy(t, s, p.question, p.question+"\n"+a.ActiveTest.Writing.Task1.Visual.Caption)
+}
+
+func TestWritingQuestionCopyKeepsTableRows(t *testing.T) {
+	a, s := writingScreen(t, "single", nil)
+	task := &a.ActiveTest.Writing.Task1
+	task.Visual = pack.WritingVisual{Tables: []pack.VisualTable{
+		{Title: "Commuting", Headers: []string{"City", "Rail", "Bus"}, Rows: [][]string{{"Zürich", "21%", "14%"}, {"Paris", "17%", "21%"}}},
+		{Title: "Walking", Headers: []string{"City", "On foot"}, Rows: [][]string{{"Paris", "9%"}}},
+	}}
+	const table = "Commuting\nCity\tRail\tBus\nZürich\t21%\t14%\nParis\t17%\t21%\nWalking\nCity\tOn foot\nParis\t9%"
+	want := task.Title + "\n" + task.Instruction + "\n" + table
+	coachClick(t, s, "Part 1")
+	checkWritingCopy(t, s, "Rail", want)
+	start, ok := s.Find("Rail")
+	end, found := s.Find("14%")
+	if !ok || !found {
+		t.Fatal("missing table cells")
+	}
+	s.Drag(ui.Point{X: start.X + 1, Y: start.Center().Y}, ui.Point{X: end.X + end.W - 1, Y: end.Center().Y})
+	s.Command("copy")
+	if got := s.Clipboard(); got != "Rail\tBus\nZürich\t21%\t14%" {
+		t.Fatalf("partial table copy %q", got)
+	}
+	coachClick(t, s, "Writing coach")
+	coachClick(t, s, "查看原题和图表")
+	s.Advance(350 * time.Millisecond)
+	checkWritingCopy(t, s, "Zürich", want)
 }
 
 func TestCoachToolbarSelection(t *testing.T) {

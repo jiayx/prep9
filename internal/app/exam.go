@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/coach"
 	"github.com/jiayx/prep9/internal/pack"
@@ -388,7 +389,7 @@ func collectImageURLs(single string, multi []string) []string {
 func (a *App) viewPackImage(pal ExamPalette, imgURL string) {
 	img := a.loadPackImage(a.ActiveTest.ID, imgURL)
 	iw, ih := ui.ImageSize(img)
-	box := ui.Column().Key("pimg-"+imgURL).Style(style.Width(style.Fill), style.Padding(8), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(4))
+	box := ui.Column().Key("pimg-"+imgURL).Unselectable().Style(style.Width(style.Fill), style.Padding(8), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(pal.Border), style.Radius(4), style.Gap(4))
 	if iw <= 0 || ih <= 0 {
 		box.Children(func() {
 			ui.Text("Diagram: "+imgURL).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
@@ -457,27 +458,57 @@ func (a *App) viewImageLightbox() {
 	})
 }
 
-func viewVisualTable(pal ExamPalette, fs float32, title string, headers []string, rows [][]string) {
+// A question is one selection, independent of the answer editor. MyGo
+// normally separates every text element with a newline. Mark the cells
+// after the first column so a pasted table keeps its rows and columns.
+type writingTableColumns map[uint64]int
+
+func (columns writingTableColumns) copy(parts []ui.SelectedText) transfer.Data {
+	var text strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			if columns[part.Element.ID()] > 0 {
+				text.WriteByte('\t')
+			} else {
+				text.WriteByte('\n')
+			}
+		}
+		text.WriteString(string([]rune(part.Text)[part.Start:part.End]))
+	}
+	return transfer.TextData(text.String())
+}
+
+func writingQuestionBlock(gap float32, render func(writingTableColumns)) {
+	columns := make(writingTableColumns)
+	question := ui.Column().Selectable().Style(style.Width(style.Fill), style.Gap(gap))
+	question.Children(func() { render(columns) })
+	if len(columns) > 0 {
+		question.CopyData(columns.copy)
+	}
+}
+
+func (columns writingTableColumns) viewTable(pal ExamPalette, fs float32, table pack.VisualTable) {
 	ui.Column().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(4), style.Background(pal.Surface)).Children(func() {
-		if title != "" {
+		if table.Title != "" {
 			ui.Box().Style(style.Width(style.Fill), style.Padding(8, 12), style.Background(pal.PartBannerBg), style.BorderColor(pal.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Text(title).Style(style.FontSize(fs-0.5), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
+				ui.Text(table.Title).Style(style.FontSize(fs-0.5), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
 			})
 		}
-		if len(headers) > 0 {
+		if len(table.Headers) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Background(pal.SurfaceAlt), style.BorderColor(pal.BorderStrong), style.Align(style.Stretch), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-				for hi, h := range headers {
+				for hi, h := range table.Headers {
 					cell := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Padding(8, 10))
 					if hi > 0 {
 						cell.Style(style.BorderWidth(0, 0, 0, 1), style.BorderColor(pal.Border))
 					}
 					cell.Children(func() {
-						ui.Text(h).Style(style.FontSize(fs-2), style.FontWeight(style.Bold), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
+						txt := ui.Text(h).Style(style.FontSize(fs-2), style.FontWeight(style.Bold), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
+						columns[txt.ID()] = hi
 					})
 				}
 			})
 		}
-		for ri, row := range rows {
+		for ri, row := range table.Rows {
 			rowBg := pal.Surface
 			if ri%2 == 1 {
 				rowBg = pal.SurfaceAlt
@@ -490,6 +521,7 @@ func viewVisualTable(pal ExamPalette, fs float32, title string, headers []string
 					}
 					cell.Children(func() {
 						txt := ui.Text(val).Style(style.FontSize(fs-1.5), style.LineHeight(1.35), style.TextColor(pal.Text), style.Width(style.Fill))
+						columns[txt.ID()] = ci
 						if ci == 0 {
 							txt.Style(style.FontWeight(style.Bold))
 						}
@@ -568,13 +600,13 @@ func (a *App) viewWritingBody(pal ExamPalette, fs float32, att *state.Attempt) {
 		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 }
 
-func (a *App) viewWritingVisual(pal ExamPalette, fs float32, visual pack.WritingVisual) {
+func (a *App) viewWritingVisual(pal ExamPalette, fs float32, visual pack.WritingVisual, columns writingTableColumns) {
 	w1Imgs := collectImageURLs(visual.ImageURL, visual.ImageURLs)
 	for _, imgURL := range w1Imgs {
 		a.viewPackImage(pal, imgURL)
 	}
 	for _, tbl := range visual.Tables {
-		viewVisualTable(pal, fs, tbl.Title, tbl.Headers, tbl.Rows)
+		columns.viewTable(pal, fs, tbl)
 	}
 	if visual.Caption != "" {
 		ui.Text(visual.Caption).Style(style.FontSize(fs-2), style.TextColor(pal.TextMuted), style.Width(style.Fill))
@@ -583,12 +615,12 @@ func (a *App) viewWritingVisual(pal ExamPalette, fs float32, visual pack.Writing
 
 func (a *App) viewWritingQuestion(pal ExamPalette, fs float32, scroll *ui.ScrollState) {
 	ui.ScrollView().Key("w-left-"+strconv.Itoa(a.ActivePart)).TrackScroll(scroll).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24, 72, 24)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+		writingQuestionBlock(12, func(columns writingTableColumns) {
 			if a.ActivePart != 2 {
 				t1 := a.ActiveTest.Writing.Task1
 				ui.Text(t1.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))
 				ui.Text(t1.Instruction).Style(style.FontSize(fs), style.LineHeight(1.55), style.TextColor(pal.Text), style.Width(style.Fill))
-				a.viewWritingVisual(pal, fs, t1.Visual)
+				a.viewWritingVisual(pal, fs, t1.Visual, columns)
 			} else {
 				t2 := a.ActiveTest.Writing.Task2
 				ui.Text(t2.Title).Style(style.FontSize(fs+3), style.FontWeight(style.Bold), style.TextColor(pal.Text), style.Width(style.Fill))

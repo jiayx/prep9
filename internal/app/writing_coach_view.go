@@ -134,8 +134,8 @@ func (p *coachPanel) viewTarget(pal ExamPalette) {
 	})
 }
 
-func coachText(text string, size float32, fg s.Color) {
-	ui.Text(text).Style(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.45), s.TextColor(fg))
+func coachText(text string, size float32, fg s.Color) ui.Element {
+	return ui.Text(text).Style(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.45), s.TextColor(fg))
 }
 
 func (p *coachPanel) viewInput(pal ExamPalette, fs float32, mode coach.Mode, e *coachEntry, excerpt func() string) {
@@ -174,7 +174,7 @@ func (p *coachPanel) viewInput(pal ExamPalette, fs float32, mode coach.Mode, e *
 	})
 	ui.Dynamic(func() {
 		if e.question.Get() {
-			coachText(p.question, 13, pal.TextSecondary)
+			coachText(p.question, 13, pal.TextSecondary).Selectable()
 		}
 		if e.intent.Get() {
 			coachText("我的原意　"+idea, 13, pal.TextSecondary)

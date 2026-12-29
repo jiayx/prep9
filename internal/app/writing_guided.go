@@ -19,10 +19,12 @@ func (p *coachPanel) viewGuided(pal ExamPalette, fs float32, e *coachEntry, exce
 			label = "查看原题和图表"
 		}
 		coachDetails(label, false, func() {
-			coachText(p.question, fs-1, pal.Text)
-			if p.viewChart != nil {
-				p.viewChart(pal, fs)
-			}
+			writingQuestionBlock(8, func(columns writingTableColumns) {
+				coachText(p.question, fs-1, pal.Text)
+				if p.viewChart != nil {
+					p.viewChart(pal, fs, columns)
+				}
+			})
 		})
 	}
 	if !e.configuring.Get() && available {
@@ -146,7 +148,7 @@ func (p *coachPanel) viewGuidedActions(pal ExamPalette, e *coachEntry, ask coach
 }
 
 func openingText(text string, fs float32, color s.Color) {
-	ui.Text(text).Style(s.Width(s.Fill), s.FontSize(fs), s.LineHeight(1.45), s.TextColor(color)).Selectable()
+	coachText(text, fs, color).Selectable()
 }
 
 // The first pattern is already visible before generation. Once practising,

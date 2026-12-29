@@ -32,7 +32,7 @@ type coachPanel struct {
 	task           int
 	question       string
 	outline        coach.Outline
-	viewChart      func(ExamPalette, float32)
+	viewChart      func(ExamPalette, float32, writingTableColumns)
 	tables         string
 	figures        *coach.Figures
 	target         *ui.Signal[float64]
@@ -146,8 +146,8 @@ func (a *App) practiceCoach() *coachPanel {
 			p.question = strings.TrimSpace(task.Task1.Title + "\n" + task.Task1.Instruction)
 			visual := task.Task1.Visual
 			kind = visual.Kind
-			p.viewChart = func(pal ExamPalette, fs float32) {
-				a.viewWritingVisual(pal, fs, visual)
+			p.viewChart = func(pal ExamPalette, fs float32, columns writingTableColumns) {
+				a.viewWritingVisual(pal, fs, visual, columns)
 			}
 			p.tables = writingTables(visual.Tables)
 			urls := collectImageURLs(visual.ImageURL, visual.ImageURLs)
